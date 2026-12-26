@@ -77,8 +77,8 @@ GEMINI_API_KEY=                # https://ai.google.dev — server only
 ## Testing and quality
 
 Unit and component tests run on Vitest with Testing Library. Husky runs lint-staged on commit,
-and `npm run verify` (lint, format check, coverage) is meant to run before a push. Coverage is
-around 75%.
+and `npm run verify` runs lint, formatting checks, and a fresh coverage report before a push.
+Use the generated coverage output for the current results.
 
 ## Project structure
 
