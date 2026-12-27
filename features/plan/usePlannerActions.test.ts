@@ -2,14 +2,13 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook } from "@testing-library/react";
 import { usePlannerActions } from "./usePlannerActions";
 import { useAuthStore } from "@/features/family/authStore";
-import { doc, setDoc, arrayUnion } from "firebase/firestore";
+import { doc, runTransaction } from "firebase/firestore";
 import type { Mock } from "vitest";
 
 // Mock Firebase
 vi.mock("firebase/firestore", () => ({
   doc: vi.fn(),
-  setDoc: vi.fn(),
-  arrayUnion: vi.fn(),
+  runTransaction: vi.fn(),
   getFirestore: vi.fn(),
 }));
 
@@ -41,10 +40,21 @@ describe("usePlannerActions", () => {
       mealType: "breakfast",
     });
 
-    expect(setDoc).not.toHaveBeenCalled();
+    expect(runTransaction).not.toHaveBeenCalled();
   });
 
-  it("should add meal if user is authenticated and familyId is present", async () => {
+  it("adds a meal without overwriting a legacy slot or writing undefined fields", async () => {
+    const existing = { id: "old", name: "Toast" };
+    const set = vi.fn();
+    (runTransaction as Mock).mockImplementation((_db, transact) =>
+      transact({
+        get: async () => ({
+          exists: () => true,
+          data: () => ({ "meals.breakfast": [existing] }),
+        }),
+        set,
+      }),
+    );
     (useAuthStore as unknown as Mock).mockReturnValue({
       user: { uid: "user1" },
       activeFamilyId: "family1",
@@ -55,6 +65,7 @@ describe("usePlannerActions", () => {
     await result.current.addMealToDate("2024-01-01", "breakfast", {
       name: "Eggs",
       notes: "Boiled",
+      nutrition: undefined,
       mealType: "breakfast",
     });
 
@@ -65,26 +76,29 @@ describe("usePlannerActions", () => {
       "dayPlans",
       "2024-01-01",
     );
-    expect(setDoc).toHaveBeenCalledWith(
+    expect(set).toHaveBeenCalledWith(
       "mock-doc-ref",
       expect.objectContaining({
         id: "2024-01-01",
         date: "2024-01-01",
         familyId: "family1",
         meals: {
-          breakfast: undefined, // arrayUnion result is undefined in mock unless specified
+          breakfast: [
+            existing,
+            expect.objectContaining({
+              name: "Eggs",
+              notes: "Boiled",
+              mealType: "breakfast",
+              completed: false,
+            }),
+          ],
         },
       }),
       { merge: true },
     );
 
-    expect(arrayUnion).toHaveBeenCalledWith(
-      expect.objectContaining({
-        name: "Eggs",
-        notes: "Boiled",
-        mealType: "breakfast",
-        completed: false,
-      }),
+    expect(set.mock.calls[0][1].meals.breakfast[1]).not.toHaveProperty(
+      "nutrition",
     );
   });
 });

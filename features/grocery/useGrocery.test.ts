@@ -13,6 +13,7 @@ import {
   doc,
   getDocs,
   getDoc,
+  writeBatch,
 } from "firebase/firestore";
 
 vi.mock("firebase/firestore", () => ({
@@ -26,6 +27,7 @@ vi.mock("firebase/firestore", () => ({
   doc: vi.fn(),
   getDocs: vi.fn(),
   getDoc: vi.fn(),
+  writeBatch: vi.fn(),
   getFirestore: vi.fn(),
 }));
 
@@ -49,7 +51,6 @@ describe("useGrocery", () => {
     (doc as Mock).mockReturnValue("mock-doc-ref");
   });
 
-  // ... existing tests ...
   it("should fetch grocery items and update state", async () => {
     const mockItems = [
       { id: "1", name: "Milk", completed: false, addedAt: 1000 },
@@ -195,97 +196,59 @@ describe("useGrocery", () => {
     expect(result.current.items[1].name).toBe("Milk");
   });
 
-  it("should generate items from date range", async () => {
-    // Mock existing items (empty)
+  it("imports normalized ingredients and skips names already on the latest list", async () => {
     (onSnapshot as Mock).mockImplementation((query, callback) => {
       callback({ forEach: () => {} });
       return vi.fn();
     });
-
-    // Mock day plans
-    (getDocs as Mock).mockResolvedValue({
-      forEach: (fn: (doc: { data: () => unknown }) => void) => {
-        fn({
-          data: () => ({
-            meals: {
-              breakfast: [{ mealId: "meal1" }],
-              lunch: [],
-              dinner: [],
-            },
-          }),
-        });
-      },
-    });
-
-    // Mock meal fetch
+    (getDocs as Mock)
+      .mockResolvedValueOnce({
+        forEach: (emit: (doc: { id: string; data: () => unknown }) => void) => {
+          emit({
+            id: "2026-12-20",
+            data: () => ({
+              "meals.breakfast": [{ mealId: "meal1" }, { mealId: "meal1" }],
+            }),
+          });
+        },
+      })
+      .mockResolvedValueOnce({
+        forEach: (emit: (doc: { data: () => unknown }) => void) => {
+          emit({ data: () => ({ name: "  Eggs ", completed: true }) });
+        },
+      });
     (getDoc as Mock).mockResolvedValue({
       exists: () => true,
       data: () => ({
-        ingredients: ["Eggs", "Bread"],
+        ingredients: ["Eggs", "  Red  Onion  ", "red onion", "", "  "],
       }),
     });
+    const set = vi.fn();
+    const commit = vi.fn();
+    (writeBatch as Mock).mockReturnValue({ set, commit });
 
     const { result } = renderHook(() => useGrocery());
-
-    await result.current.generateFromRange(new Date(), new Date());
-
-    expect(addDoc).toHaveBeenCalledTimes(2);
-    expect(addDoc).toHaveBeenCalledWith(
-      "mock-collection",
-      expect.objectContaining({ name: "Eggs", category: "Plan" }),
+    await expect(
+      result.current.generateFromRange(
+        new Date(2026, 11, 20),
+        new Date(2026, 11, 26),
+      ),
+    ).resolves.toEqual({ added: 1, total: 2 });
+    expect(getDoc).toHaveBeenCalledTimes(1);
+    expect(set).toHaveBeenCalledExactlyOnceWith(
+      "mock-doc-ref",
+      expect.objectContaining({ name: "Red Onion", category: "Plan" }),
     );
-    expect(addDoc).toHaveBeenCalledWith(
-      "mock-collection",
-      expect.objectContaining({ name: "Bread", category: "Plan" }),
-    );
+    expect(commit).toHaveBeenCalledTimes(1);
   });
 
-  it("should skip existing items when generating from range", async () => {
-    const mockItems = [
-      { id: "1", name: "Eggs", completed: false, addedAt: 1000 },
-    ];
-
-    (onSnapshot as Mock).mockImplementation((query, callback) => {
-      const mockSnapshot = {
-        forEach: (fn: (doc: { id: string; data: () => unknown }) => void) => {
-          mockItems.forEach((item) => {
-            fn({ id: item.id, data: () => item });
-          });
-        },
-      };
-      callback(mockSnapshot);
+  it("surfaces subscription errors without presenting a loading state", () => {
+    (onSnapshot as Mock).mockImplementation((_query, _success, failure) => {
+      failure(new Error("permission denied"));
       return vi.fn();
     });
-
-    (getDocs as Mock).mockResolvedValue({
-      forEach: (fn: (doc: { data: () => unknown }) => void) => {
-        fn({
-          data: () => ({
-            meals: { breakfast: [{ mealId: "meal1" }] },
-          }),
-        });
-      },
-    });
-
-    (getDoc as Mock).mockResolvedValue({
-      exists: () => true,
-      data: () => ({ ingredients: ["Eggs", "Bread"] }),
-    });
-
     const { result } = renderHook(() => useGrocery());
-
-    // Wait for items to load
-    await waitFor(() => {
-      expect(result.current.items).toHaveLength(1);
-    });
-
-    await result.current.generateFromRange(new Date(), new Date());
-
-    // Eggs exists, so only Bread should be added
-    expect(addDoc).toHaveBeenCalledTimes(1);
-    expect(addDoc).toHaveBeenCalledWith(
-      "mock-collection",
-      expect.objectContaining({ name: "Bread" }),
-    );
+    expect(result.current.loading).toBe(false);
+    expect(result.current.error).toBe(true);
   });
 });

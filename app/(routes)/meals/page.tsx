@@ -21,16 +21,18 @@ import {
   Dialog,
   DialogContent,
   DialogHeader,
+  DialogDescription,
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
 import { format } from "date-fns";
+import { useOnline } from "@/lib/hooks/useOnline";
 import { useRequireAuth, AuthLoadingScreen } from "@/lib/hooks/useRequireAuth";
-import { FloatingActionButton } from "@/components/ui/floating-action-button";
 
 export default function MealsPage() {
   const { user: authUser, loading: authLoading } = useRequireAuth();
-  const { meals, loading, addMeal, updateMeal, deleteMeal } = useMeals();
+  const { meals, loading, error, retry, addMeal, updateMeal, deleteMeal } =
+    useMeals();
   const { addMealToDate } = usePlannerActions();
 
   const [searchTerm, setSearchTerm] = useState("");
@@ -41,6 +43,12 @@ export default function MealsPage() {
   const [isPlanDialogOpen, setPlanDialogOpen] = useState(false);
   const [planDate, setPlanDate] = useState(format(new Date(), "yyyy-MM-dd"));
   const [planType, setPlanType] = useState<MealType>("dinner");
+
+  const [savingPlan, setSavingPlan] = useState(false);
+  const [planError, setPlanError] = useState("");
+  const [status, setStatus] = useState("");
+  const [issue, setIssue] = useState("");
+  const online = useOnline();
 
   if (authLoading || !authUser) {
     return <AuthLoadingScreen />;
@@ -70,46 +78,66 @@ export default function MealsPage() {
         tags: data.tags || [],
         prepTime: data.prepTime,
         imageURL: data.imageURL,
+        ingredients: data.ingredients,
+        nutrition: data.nutrition,
       });
     }
   };
 
   const handleDelete = async (id: string) => {
     if (confirm("Are you sure you want to delete this meal?")) {
-      await deleteMeal(id);
+      setIssue("");
+      try {
+        await deleteMeal(id);
+        setStatus("Recipe removed.");
+      } catch {
+        setIssue("The recipe couldn’t be removed. Try again.");
+      }
     }
   };
 
   const openPlanDialog = (meal: Meal) => {
     setPlanningMeal(meal);
+    setPlanError("");
     setPlanDialogOpen(true);
   };
 
   const handleAddToPlan = async () => {
-    if (!planningMeal) return;
-    await addMealToDate(planDate, planType, {
-      mealId: planningMeal.id,
-      name: planningMeal.name,
-      notes: planningMeal.notes,
-      mealType: planType,
-    });
-    setPlanDialogOpen(false);
-    alert("Meal added to plan!");
+    if (!planningMeal || !planDate || savingPlan || !online) return;
+    setSavingPlan(true);
+    setPlanError("");
+    setStatus("");
+    try {
+      await addMealToDate(planDate, planType, {
+        mealId: planningMeal.id,
+        name: planningMeal.name,
+        notes: planningMeal.notes,
+        nutrition: planningMeal.nutrition,
+        mealType: planType,
+      });
+      setPlanDialogOpen(false);
+      setStatus(planningMeal.name + " added to your menu.");
+    } catch {
+      setPlanError("The recipe couldn't be added to your menu. Try again.");
+    } finally {
+      setSavingPlan(false);
+    }
   };
 
   return (
     <div className="mx-auto max-w-5xl pb-24">
       <header className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight text-text-dark dark:text-foreground">
-            Meals Library
+          <h1 className="font-display text-4xl font-semibold tracking-tight">
+            Recipe box
           </h1>
           <p className="text-stone-500 dark:text-stone-400">
-            Your personal collection of recipes.
+            Recipes shared with your kitchen.
           </p>
         </div>
         <Button
           onClick={handleCreate}
+          disabled={!online}
           className="bg-soft-sage hover:bg-soft-sage/90 text-white shadow-sm"
         >
           <Plus className="mr-2 h-4 w-4" />
@@ -120,21 +148,51 @@ export default function MealsPage() {
       <div className="mb-6 relative">
         <Search className="absolute left-3 top-3 h-4 w-4 text-stone-400" />
         <Input
-          placeholder="Search meals..."
+          placeholder="Search recipes…"
+          aria-label="Search recipes"
           className="pl-9 bg-white dark:bg-card border-stone-200 dark:border-stone-800"
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
         />
       </div>
 
-      {loading ? (
+      {!online && (
+        <p role="status" className="mb-4 rounded-xl border bg-card p-3 text-sm">
+          You&apos;re offline. Reconnect to change recipes.
+        </p>
+      )}
+      <p
+        role="status"
+        className={
+          status ? "mb-4 rounded-xl border bg-card p-3 text-sm" : "sr-only"
+        }
+      >
+        {status}
+      </p>
+      {issue && (
+        <p role="alert" className="mb-4 rounded-xl border bg-card p-3 text-sm">
+          {issue}
+        </p>
+      )}
+      {error ? (
+        <div className="rounded-xl border bg-card p-4">
+          <p role="alert">Your recipes couldn&apos;t load.</p>
+          <Button variant="outline" className="mt-2" onClick={retry}>
+            Retry
+          </Button>
+        </div>
+      ) : loading ? (
         <div className="flex justify-center py-12">
           <Loader2 className="w-8 h-8 animate-spin text-soft-sage" />
         </div>
       ) : filteredMeals.length === 0 ? (
         <div className="text-center py-20 border border-dashed border-stone-200 dark:border-stone-800 rounded-2xl bg-stone-50/50 dark:bg-stone-900/20">
-          <p className="text-stone-500 mb-4">No meals found.</p>
-          <Button variant="outline" onClick={handleCreate}>
+          <p className="text-stone-500 mb-4">
+            {searchTerm.trim()
+              ? "No recipes match your search."
+              : "Save a favorite meal with its ingredients so you can plan it again and import your shopping list."}
+          </p>
+          <Button variant="outline" onClick={handleCreate} disabled={!online}>
             Create one
           </Button>
         </div>
@@ -147,7 +205,7 @@ export default function MealsPage() {
             >
               <CardContent className="p-4">
                 <div className="flex items-start justify-between mb-2">
-                  <h3 className="font-bold text-lg text-text-dark dark:text-foreground line-clamp-1 pr-8">
+                  <h3 className="font-bold text-lg text-text-dark dark:text-foreground line-clamp-1 pr-28">
                     {meal.name}
                   </h3>
                 </div>
@@ -181,40 +239,43 @@ export default function MealsPage() {
                   ))}
                 </div>
 
-                <div className="absolute top-2 right-2 flex gap-1 bg-white/90 dark:bg-black/50 backdrop-blur-sm rounded-lg p-1 opacity-0 group-hover:opacity-100 transition-all shadow-sm border border-stone-100 dark:border-stone-800">
+                <div className="absolute top-2 right-2 flex gap-1 bg-white/90 dark:bg-black/50 backdrop-blur-sm rounded-lg p-1 opacity-100 transition-all shadow-sm border border-stone-100 dark:border-stone-800">
                   <Button
                     size="icon"
                     variant="ghost"
-                    className="h-7 w-7 text-soft-sage hover:bg-soft-sage/10 hover:text-soft-sage"
+                    disabled={!online}
+                    className="h-9 w-9 text-soft-sage hover:bg-soft-sage/10 hover:text-soft-sage"
                     onClick={(e) => {
                       e.stopPropagation();
                       openPlanDialog(meal);
                     }}
-                    title="Add to Plan"
+                    aria-label={"Plan " + meal.name}
                   >
                     <CalendarPlus className="h-4 w-4" />
                   </Button>
                   <Button
                     size="icon"
                     variant="ghost"
-                    className="h-7 w-7 text-stone-400 hover:text-stone-600 hover:bg-stone-100 dark:hover:bg-stone-800"
+                    disabled={!online}
+                    className="h-9 w-9 text-stone-400 hover:text-stone-600 hover:bg-stone-100 dark:hover:bg-stone-800"
                     onClick={(e) => {
                       e.stopPropagation();
                       handleEdit(meal);
                     }}
-                    title="Edit"
+                    aria-label={"Edit " + meal.name}
                   >
                     <Edit2 className="h-3.5 w-3.5" />
                   </Button>
                   <Button
                     size="icon"
                     variant="ghost"
-                    className="h-7 w-7 text-stone-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20"
+                    disabled={!online}
+                    className="h-9 w-9 text-stone-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20"
                     onClick={(e) => {
                       e.stopPropagation();
                       handleDelete(meal.id);
                     }}
-                    title="Delete"
+                    aria-label={"Delete " + meal.name}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </Button>
@@ -225,15 +286,6 @@ export default function MealsPage() {
         </div>
       )}
 
-      {/* Spacing for FAB */}
-      <div className="h-20 md:hidden" />
-
-      <FloatingActionButton
-        icon={<Plus className="h-6 w-6" />}
-        onClick={handleCreate}
-        label="Create New Meal"
-      />
-
       <MealEditor
         open={isEditorOpen}
         onOpenChange={setEditorOpen}
@@ -241,24 +293,46 @@ export default function MealsPage() {
         onSave={handleSave}
       />
 
-      <Dialog open={isPlanDialogOpen} onOpenChange={setPlanDialogOpen}>
+      <Dialog
+        open={isPlanDialogOpen}
+        onOpenChange={(open) => {
+          if (!savingPlan) setPlanDialogOpen(open);
+        }}
+      >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Add to Plan</DialogTitle>
+            <DialogTitle>Add to menu</DialogTitle>
+            <DialogDescription>
+              Choose a date and meal slot for {planningMeal?.name}.
+            </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-4">
             <div className="grid grid-cols-4 items-center gap-4">
-              <label className="text-right text-sm font-medium">Date</label>
+              <label
+                htmlFor="recipe-date"
+                className="text-right text-sm font-medium"
+              >
+                Date
+              </label>
               <Input
                 type="date"
+                id="recipe-date"
+                disabled={savingPlan}
                 className="col-span-3"
                 value={planDate}
                 onChange={(e) => setPlanDate(e.target.value)}
               />
             </div>
             <div className="grid grid-cols-4 items-center gap-4">
-              <label className="text-right text-sm font-medium">Meal</label>
+              <label
+                htmlFor="recipe-slot"
+                className="text-right text-sm font-medium"
+              >
+                Meal
+              </label>
               <select
+                id="recipe-slot"
+                disabled={savingPlan}
                 className="col-span-3 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                 value={planType}
                 onChange={(e) => setPlanType(e.target.value as MealType)}
@@ -270,8 +344,18 @@ export default function MealsPage() {
               </select>
             </div>
           </div>
+          {planError && (
+            <p role="alert" className="text-sm text-destructive">
+              {planError}
+            </p>
+          )}
           <DialogFooter>
-            <Button onClick={handleAddToPlan}>Confirm</Button>
+            <Button
+              onClick={handleAddToPlan}
+              disabled={savingPlan || !planDate || !online}
+            >
+              {savingPlan ? "Adding…" : "Add to menu"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

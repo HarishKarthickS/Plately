@@ -1,14 +1,6 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import {
-  collection,
-  addDoc,
-  updateDoc,
-  doc,
-  arrayUnion,
-  serverTimestamp,
-} from "firebase/firestore";
-import { db } from "@/lib/firebase/config";
+import { createKitchen } from "./familyAccess";
 import { useAuthStore } from "@/features/family/authStore";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,30 +21,7 @@ export function CreateFamilyForm() {
     setError("");
 
     try {
-      // 1. Create Family Document
-      const familyData = {
-        name: name.trim(),
-        ownerId: user.uid,
-        createdAt: serverTimestamp(),
-        inviteCode: crypto.randomUUID().substring(0, 8).toUpperCase(), // Simple short code logic could go here
-        members: {
-          [user.uid]: {
-            role: "owner",
-            joinedAt: serverTimestamp(),
-            email: user.email,
-            displayName: user.displayName || "Owner",
-          },
-        },
-      };
-
-      const familyRef = await addDoc(collection(db, "families"), familyData);
-      const newFamilyId = familyRef.id;
-
-      // 2. Update User Profile
-      const userRef = doc(db, "users", user.uid);
-      await updateDoc(userRef, {
-        familyIds: arrayUnion(newFamilyId),
-      });
+      const newFamilyId = await createKitchen(name, user);
 
       // 3. Update Local State
       setActiveFamilyId(newFamilyId);
@@ -78,7 +47,12 @@ export function CreateFamilyForm() {
   return (
     <form onSubmit={handleCreate} className="space-y-4">
       <div className="space-y-2">
+        <label htmlFor="kitchen-name" className="block text-sm font-semibold">
+          Kitchen name
+        </label>
         <Input
+          id="kitchen-name"
+          maxLength={80}
           placeholder="My Family Name (e.g. The Smiths)"
           value={name}
           onChange={(e) => setName(e.target.value)}
@@ -86,8 +60,16 @@ export function CreateFamilyForm() {
           required
         />
       </div>
-      {error && <p className="text-sm text-destructive">{error}</p>}
-      <Button type="submit" className="w-full" disabled={loading}>
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      <Button
+        type="submit"
+        className="w-full"
+        disabled={loading || !name.trim()}
+      >
         {loading ? (
           <Loader2 className="mr-2 h-4 w-4 animate-spin" />
         ) : (

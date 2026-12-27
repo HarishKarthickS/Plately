@@ -1,62 +1,66 @@
 rules_version = '2';
-
 service cloud.firestore {
   match /databases/{database}/documents {
-
-    // Helper functions
-    function isSignedIn() {
-      return request.auth != null;
+    function signedIn() { return request.auth != null; }
+    function owns(userId) { return signedIn() && request.auth.uid == userId; }
+    function memberOf(data) {
+      return signedIn() && data.members is map && request.auth.uid in data.members
+        && data.members[request.auth.uid].role in ['owner', 'member'];
     }
-
-    function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
+    function familyMember(familyId) {
+      return signedIn() && memberOf(get(/databases/$(database)/documents/families/$(familyId)).data);
     }
-
-    // Check if user is a member of the family
-    // Note: strict membership check requires the family doc to exist and have members map.
-    // For MVP/Debug, we are relaxing this to just signed-in users for subcollections 
-    // to prevent blockage if the parent family doc is missing or malformed.
-    function isFamilyMember(familyId) {
-      return isSignedIn() &&
-        exists(/databases/$(database)/documents/families/$(familyId)) &&
-        get(/databases/$(database)/documents/families/$(familyId)).data.members[request.auth.uid] != null;
+    function validCode(code) { return code is string && code.matches('^[A-F0-9]{32}$'); }
+    function selfMember(data, role) {
+      let member = data.members[request.auth.uid];
+      return member is map && member.keys().hasOnly(['role', 'joinedAt', 'email', 'displayName'])
+        && member.role == role && member.joinedAt == request.time
+        && member.displayName is string && member.displayName.size() <= 160
+        && (member.email == null || member.email is string);
     }
-
-    // --- Collection Rules ---
-
-    // Users Collection: Private, only owner can access
+    function joinsWithCurrentInvite(familyId) {
+      let proof = getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.joinRequest;
+      return signedIn() && !(request.auth.uid in resource.data.members)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
+        && request.resource.data.members.diff(resource.data.members).affectedKeys().hasOnly([request.auth.uid])
+        && selfMember(request.resource.data, 'member')
+        && proof.familyId == familyId && proof.requestedAt == request.time
+        && validCode(proof.code) && proof.code == resource.data.inviteCode
+        && get(/databases/$(database)/documents/familyInvites/$(proof.code)).data.familyId == familyId;
+    }
     match /users/{userId} {
-      allow read, write: if isOwner(userId);
-      
-      // Allow access to subcollections if they exist (legacy or future user-specific data)
-      match /{document=**} {
-        allow read, write: if isOwner(userId);
-      }
+      allow read, write: if owns(userId);
+      match /{document=**} { allow read, write: if owns(userId); }
     }
-
-    // Families Collection
+    // Direct capability lookup exposes only a family ID, never household records.
+    match /familyInvites/{code} {
+      allow get: if signedIn() && validCode(code);
+      allow list, update, delete: if false;
+      allow create: if signedIn() && validCode(code)
+        && request.resource.data.keys().hasOnly(['familyId'])
+        && request.resource.data.familyId is string
+        && getAfter(/databases/$(database)/documents/families/$(request.resource.data.familyId)).data.ownerId == request.auth.uid
+        && getAfter(/databases/$(database)/documents/families/$(request.resource.data.familyId)).data.inviteCode == code;
+    }
     match /families/{familyId} {
-      // Any signed-in user can create a family
-      allow create: if isSignedIn();
-      
-      // Members can read/update family metadata
-      // Relaxed to isSignedIn() for MVP to avoid "Missing Permissions" if family doc missing
-      allow read, write: if isSignedIn(); 
-      
-      // Meals Subcollection
-      match /meals/{mealId} {
-        allow read, write: if isSignedIn();
-      }
-      
-      // DayPlans Subcollection
-      match /dayPlans/{date} {
-        allow read, write: if isSignedIn();
-      }
-
-      // GroceryList Subcollection
-      match /groceryList/{itemId} {
-        allow read, write: if isSignedIn();
-      }
+      allow get: if memberOf(resource.data);
+      allow list, delete: if false;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['name', 'ownerId', 'createdAt', 'inviteCode', 'members'])
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 80
+        && request.resource.data.ownerId == request.auth.uid && request.resource.data.createdAt == request.time
+        && request.resource.data.members.keys().hasOnly([request.auth.uid]) && selfMember(request.resource.data, 'owner')
+        && validCode(request.resource.data.inviteCode)
+        && getAfter(/databases/$(database)/documents/familyInvites/$(request.resource.data.inviteCode)).data.familyId == familyId;
+      allow update: if (memberOf(resource.data) && resource.data.ownerId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'inviteCode'])
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 80
+        && validCode(request.resource.data.inviteCode)
+        && getAfter(/databases/$(database)/documents/familyInvites/$(request.resource.data.inviteCode)).data.familyId == familyId)
+        || joinsWithCurrentInvite(familyId);
+      match /meals/{mealId} { allow read, write: if familyMember(familyId); }
+      match /dayPlans/{date} { allow read, write: if familyMember(familyId); }
+      match /groceryList/{itemId} { allow read, write: if familyMember(familyId); }
     }
   }
 }

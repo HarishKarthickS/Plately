@@ -17,7 +17,7 @@ export function KitchenDock() {
   return (
     <nav
       aria-label="Kitchen shortcuts"
-      className="fixed bottom-0 left-0 right-0 z-50 flex h-16 items-center border-t border-forest/10 bg-paper/95 px-4 shadow-[0_-8px_24px_-18px_rgba(31,58,46,0.45)] backdrop-blur-lg md:hidden"
+      className="fixed bottom-0 left-0 right-0 z-50 flex h-16 items-center border-t border-forest/10 bg-paper/95 px-4 shadow-[0_-8px_24px_-18px_rgba(31,58,46,0.45)] backdrop-blur-lg dark:border-border dark:bg-card md:hidden"
     >
       <div className="flex w-full items-center justify-around">
         {routes.map((route) => {
@@ -30,7 +30,7 @@ export function KitchenDock() {
               className={cn(
                 "relative flex h-12 w-16 flex-col items-center justify-center gap-0.5 rounded-xl transition-all active:scale-95",
                 isActive
-                  ? "text-tomato"
+                  ? "text-[#a1401d] dark:text-primary"
                   : "text-muted-foreground hover:text-foreground",
               )}
             >

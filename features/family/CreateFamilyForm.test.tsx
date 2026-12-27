@@ -3,7 +3,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { CreateFamilyForm } from "./CreateFamilyForm";
 import { useAuthStore } from "@/features/family/authStore";
 import { useRouter } from "next/navigation";
-import { addDoc, updateDoc } from "firebase/firestore";
+import { createKitchen } from "./familyAccess";
 
 import type { Mock } from "vitest";
 
@@ -29,6 +29,7 @@ vi.mock("firebase/firestore", () => ({
 vi.mock("@/lib/firebase/config", () => ({
   db: {},
 }));
+vi.mock("./familyAccess", () => ({ createKitchen: vi.fn() }));
 
 describe("CreateFamilyForm", () => {
   const mockRouterPush = vi.fn();
@@ -47,7 +48,7 @@ describe("CreateFamilyForm", () => {
       setProfile: mockSetProfile,
     });
     mockUseAuthStore.getState = vi.fn(() => ({ profile: { familyIds: [] } }));
-    (addDoc as Mock).mockResolvedValue({ id: "new-family-id" });
+    (createKitchen as Mock).mockResolvedValue("new-family-id");
   });
 
   it("renders correctly", () => {
@@ -67,8 +68,10 @@ describe("CreateFamilyForm", () => {
     fireEvent.click(screen.getByRole("button", { name: /Create Family/i }));
 
     await waitFor(() => {
-      expect(addDoc).toHaveBeenCalled();
-      expect(updateDoc).toHaveBeenCalled();
+      expect(createKitchen).toHaveBeenCalledWith(
+        "The Jetsons",
+        expect.objectContaining({ uid: "u1" }),
+      );
       expect(mockSetActiveFamilyId).toHaveBeenCalledWith("new-family-id");
       expect(mockSetProfile).toHaveBeenCalled();
       expect(mockRouterPush).toHaveBeenCalledWith("/today");
@@ -82,7 +85,7 @@ describe("CreateFamilyForm", () => {
     // Should not call addDoc if logic prevents empty name
     // The component has: if (!user || !name.trim()) return;
     await waitFor(() => {
-      expect(addDoc).not.toHaveBeenCalled();
+      expect(createKitchen).not.toHaveBeenCalled();
     });
   });
 });

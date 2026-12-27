@@ -61,13 +61,17 @@ describe("MealEditor", () => {
 
     // Fill form
     fireEvent.change(screen.getByLabelText(/Name/i), {
-      target: { value: "Salad" },
+      target: { value: "  Salad  " },
     });
     fireEvent.change(screen.getByLabelText(/Notes/i), {
       target: { value: "Healthy" },
     });
     fireEvent.change(screen.getByLabelText(/Prep/i), {
       target: { value: "10" },
+    });
+
+    fireEvent.change(screen.getByLabelText(/Ingredients/i), {
+      target: { value: " Tomatoes \n\nOlive oil" },
     });
 
     // Submit
@@ -79,7 +83,7 @@ describe("MealEditor", () => {
         notes: "Healthy",
         prepTime: 10,
         tags: [],
-        ingredients: [],
+        ingredients: ["Tomatoes", "Olive oil"],
       });
     });
 

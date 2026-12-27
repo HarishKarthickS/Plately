@@ -30,7 +30,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (!user) return null;
+  if (!user || !activeFamilyId) return null;
 
   return (
     <div className="relative flex min-h-screen flex-col overflow-hidden bg-linen text-ink dark:bg-background dark:text-foreground">
@@ -42,7 +42,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         <KitchenHeader />
 
         <main className="flex-1 overflow-y-auto scroll-smooth px-4 pb-24 pt-6 md:px-8 md:pb-10">
-          <div className="mx-auto w-full max-w-6xl">{children}</div>
+          <div key={activeFamilyId} className="mx-auto w-full max-w-6xl">
+            {children}
+          </div>
         </main>
 
         <KitchenDock />

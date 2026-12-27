@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import {
   format,
   startOfMonth,
@@ -12,27 +12,15 @@ import {
   isSameDay,
 } from "date-fns";
 
-import { useAuth } from "@/components/providers/AuthProvider";
-import { useRequireAuth, AuthLoadingScreen } from "@/lib/hooks/useRequireAuth";
-import { collection, query, where, getDocs } from "firebase/firestore";
-import { db } from "@/lib/firebase/config";
-import { DayPlan } from "@/types";
+import { usePlanRange } from "@/features/plan/usePlanRange";
+import { dateKey, dayHref } from "@/features/plan/planData";
 import { cn } from "@/lib/utils/cn";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 
 export default function CalendarPage() {
-  const {
-    user: authUser,
-    loading: authLoading,
-    activeFamilyId,
-  } = useRequireAuth();
-  const { user } = useAuth();
-  const router = useRouter();
-  const [currentMonth, setCurrentMonth] = useState(new Date());
-  const [monthPlans, setMonthPlans] = useState<Record<string, DayPlan>>({});
-  const [loading, setLoading] = useState(true);
+  const [currentMonth, setCurrentMonth] = useState(() => new Date());
 
   const monthStart = startOfMonth(currentMonth);
   const monthEnd = endOfMonth(monthStart);
@@ -44,55 +32,13 @@ export default function CalendarPage() {
     end: calendarEnd,
   });
 
-  useEffect(() => {
-    if (!user || !activeFamilyId) {
-      setLoading(false);
-      return;
-    }
-
-    const fetchMonth = async () => {
-      setLoading(true);
-      try {
-        const startStr = format(calendarStart, "yyyy-MM-dd");
-        const endStr = format(calendarEnd, "yyyy-MM-dd");
-
-        const q = query(
-          collection(db, "families", activeFamilyId, "dayPlans"),
-          where("date", ">=", startStr),
-          where("date", "<=", endStr),
-        );
-
-        const snapshot = await getDocs(q);
-        const plans: Record<string, DayPlan> = {};
-        snapshot.forEach((doc) => {
-          const data = doc.data();
-          const mealsMap = data.meals || {};
-          const id = doc.id;
-
-          plans[id] = {
-            id: data.id || id,
-            date: data.date || id,
-            familyId: activeFamilyId,
-            updatedAt: data.updatedAt || 0,
-            mealCount: data.mealCount || 0,
-            meals: {
-              breakfast: mealsMap.breakfast || data["meals.breakfast"] || [],
-              lunch: mealsMap.lunch || data["meals.lunch"] || [],
-              snack: mealsMap.snack || data["meals.snack"] || [],
-              dinner: mealsMap.dinner || data["meals.dinner"] || [],
-            },
-          };
-        });
-        setMonthPlans(plans);
-      } catch (error) {
-        console.error("Error fetching month:", error);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchMonth();
-  }, [user, currentMonth, activeFamilyId, calendarStart, calendarEnd]);
+  const {
+    plans: monthPlans,
+    loading,
+    error,
+    retry,
+    fromCache,
+  } = usePlanRange(dateKey(calendarStart), dateKey(calendarEnd));
 
   const previousMonth = () => {
     setCurrentMonth(
@@ -105,22 +51,6 @@ export default function CalendarPage() {
       (prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1),
     );
   };
-
-  const navigateToDay = (dateStr: string) => {
-    router.push(`/today?date=${dateStr}`);
-  };
-
-  if (authLoading || !authUser) {
-    return <AuthLoadingScreen />;
-  }
-
-  if (loading && !Object.keys(monthPlans).length) {
-    return (
-      <div className="flex justify-center p-12">
-        <Loader2 className="w-8 h-8 animate-spin text-soft-sage" />
-      </div>
-    );
-  }
 
   return (
     <div className="mx-auto max-w-4xl h-full flex flex-col pb-8">
@@ -138,6 +68,7 @@ export default function CalendarPage() {
             variant="ghost"
             size="icon"
             onClick={previousMonth}
+            aria-label="Previous month"
             className="h-8 w-8 hover:bg-stone-50 dark:hover:bg-stone-800"
           >
             <ChevronLeft className="h-4 w-4" />
@@ -146,6 +77,7 @@ export default function CalendarPage() {
             variant="ghost"
             size="icon"
             onClick={nextMonth}
+            aria-label="Next month"
             className="h-8 w-8 hover:bg-stone-50 dark:hover:bg-stone-800"
           >
             <ChevronRight className="h-4 w-4" />
@@ -153,6 +85,24 @@ export default function CalendarPage() {
         </div>
       </header>
 
+      {loading && (
+        <p role="status" className="mb-3 text-sm">
+          Loading calendar…
+        </p>
+      )}
+      {fromCache && (
+        <p role="status" className="mb-3 text-sm">
+          Showing the saved calendar while it connects.
+        </p>
+      )}
+      {error && (
+        <div className="mb-3 rounded-xl border bg-card p-4">
+          <p role="alert">The calendar couldn&apos;t load.</p>
+          <Button variant="outline" className="mt-2" onClick={retry}>
+            Retry
+          </Button>
+        </div>
+      )}
       <div className="grid grid-cols-7 gap-px rounded-2xl bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 overflow-hidden flex-1 shadow-sm">
         {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day) => (
           <div
@@ -175,11 +125,13 @@ export default function CalendarPage() {
           const hasSnack = plan?.meals?.snack?.length ? true : false;
 
           return (
-            <div
+            <Link
               key={dateStr}
-              onClick={() => navigateToDay(dateStr)}
+              href={dayHref(day)}
+              aria-current={isToday ? "date" : undefined}
+              aria-label={format(day, "EEEE, MMMM d")}
               className={cn(
-                "relative bg-white dark:bg-card p-2 transition-all hover:z-10 hover:shadow-lg cursor-pointer flex flex-col min-h-[100px] gap-1",
+                "relative bg-white dark:bg-card p-2 transition-all hover:z-10 hover:shadow-lg cursor-pointer flex flex-col min-h-12 gap-1 px-0 sm:min-h-[100px] sm:px-2 focus-visible:z-10 focus-visible:outline focus-visible:-outline-offset-2",
                 !isCurrentMonth &&
                   "bg-stone-50/30 dark:bg-stone-900/10 text-stone-300",
               )}
@@ -197,8 +149,13 @@ export default function CalendarPage() {
               >
                 {format(day, "d")}
               </time>
+              {plan && plan.mealCount > 0 && (
+                <span className="mx-auto text-xs sm:hidden">
+                  {plan.mealCount}
+                </span>
+              )}
 
-              <div className="mt-1 flex flex-col gap-1 overflow-hidden text-[10px]">
+              <div className="mt-1 hidden flex-col gap-1 overflow-hidden text-[10px] sm:flex">
                 {hasBreakfast &&
                   plan?.meals?.breakfast?.map((m) => (
                     <div
@@ -236,7 +193,7 @@ export default function CalendarPage() {
                     </div>
                   ))}
               </div>
-            </div>
+            </Link>
           );
         })}
       </div>

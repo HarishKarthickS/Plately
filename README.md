@@ -2,7 +2,7 @@
 
 Plately is a collaborative meal planner for families. Plan meals by day, week, or month,
 keep a shared grocery list, and pull nutrition data for any dish. Changes sync in real time
-across everyone in the household, and the app installs as an offline-capable PWA.
+across everyone in the household, and the app installs as a PWA with cached views and an offline fallback.
 
 Live: https://mealplanners.vercel.app
 
@@ -11,9 +11,9 @@ Live: https://mealplanners.vercel.app
 - Day, week, and month planning views
 - Real-time sync so every family member sees updates instantly (Firestore snapshots)
 - Family workspaces with an invite/join onboarding flow
-- Shared grocery list derived from the week's plan
-- Nutrition lookup for a meal name (USDA FoodData Central, with a Google Gemini fallback)
-- Installable PWA with offline support
+- Shared shopping checklist, copyable list, and ingredient imports from a day, week, or month
+- Optional nutrition lookup while editing recipes (USDA FoodData Central, with a Google Gemini fallback)
+- Installable PWA with cached views and a reconnect prompt for edits
 - Light and dark themes
 - Completion tracking for planned meals
 
@@ -99,6 +99,23 @@ types/               Shared TypeScript types
 
 Deployed on Vercel. Set the same environment variables in the Vercel project settings; the
 Firebase project handles data and auth across environments.
+
+The checked-in rules now scope household data to members. Separate minimal invitation
+documents support joining without reading private household metadata first. Eight local
+emulator scenarios cover creation, joining, invite revocation, private reads and tampering.
+**Deploy the application and rules together**, following [the access release guide](docs/household-access-release.md).
+Existing correctly modeled members retain access; owners must create fresh invitation
+codes from Settings before new members join. No production rules or household records
+are automatically changed by a frontend deployment. Use an isolated staging project
+until the deployed rules and two-account workflow are verified.
+
+The build generates the PWA worker files in `public/`. Serve them from the same
+build that generated the application assets.
+
+Run `npm run test:rules` with Java 25+ for the local demo emulator. The emulator uses no
+production Firebase credentials. Runtime dependencies were patched with compatible
+framework/transport updates; run `npm audit --omit=dev` before release and review any
+remaining build-tool advisories separately from runtime exposure.
 
 ## License
 

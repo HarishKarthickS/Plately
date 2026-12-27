@@ -1,239 +1,200 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
-import { format, startOfWeek, addDays, isSameDay } from "date-fns";
-
-import { useAuth } from "@/components/providers/AuthProvider";
-import { useRequireAuth, AuthLoadingScreen } from "@/lib/hooks/useRequireAuth";
-import { collection, query, where, getDocs } from "firebase/firestore";
-import { db } from "@/lib/firebase/config";
-import { DayPlan } from "@/types";
+import { useState } from "react";
+import Link from "next/link";
+import { addDays, format, isSameDay } from "date-fns";
+import {
+  ArrowUpRight,
+  CalendarDays,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  ShoppingBasket,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils/cn";
-import { useRouter } from "next/navigation";
-import { Loader2 } from "lucide-react";
+import {
+  dateKey,
+  dayHref,
+  MEAL_TYPES,
+  planRange,
+} from "@/features/plan/planData";
+import { usePlanRange } from "@/features/plan/usePlanRange";
 
 export default function WeekPage() {
-  const {
-    user: authUser,
-    loading: authLoading,
-    activeFamilyId,
-  } = useRequireAuth();
-  const { user } = useAuth();
-  const router = useRouter();
-  const [weekPlans, setWeekPlans] = useState<Record<string, DayPlan>>({});
-  const [loading, setLoading] = useState(true);
-
-  const weekDays = useMemo(() => {
-    const today = new Date();
-    const startDate = startOfWeek(today, { weekStartsOn: 0 });
-    return Array.from({ length: 7 }).map((_, i) => addDays(startDate, i));
-  }, []);
-
-  useEffect(() => {
-    if (!user || !activeFamilyId) {
-      setLoading(false);
-      return;
-    }
-
-    const fetchWeek = async () => {
-      setLoading(true);
-      try {
-        const startStr = format(weekDays[0], "yyyy-MM-dd");
-        const endStr = format(weekDays[6], "yyyy-MM-dd");
-
-        const q = query(
-          collection(db, "families", activeFamilyId, "dayPlans"),
-          where("date", ">=", startStr),
-          where("date", "<=", endStr),
-        );
-
-        const snapshot = await getDocs(q);
-        const plans: Record<string, DayPlan> = {};
-        snapshot.forEach((doc) => {
-          const data = doc.data();
-          const mealsMap = data.meals || {};
-          const id = doc.id;
-
-          plans[id] = {
-            id: data.id || id,
-            date: data.date || id,
-            familyId: activeFamilyId,
-            updatedAt: data.updatedAt || 0,
-            mealCount: data.mealCount || 0,
-            meals: {
-              breakfast: mealsMap.breakfast || data["meals.breakfast"] || [],
-              lunch: mealsMap.lunch || data["meals.lunch"] || [],
-              snack: mealsMap.snack || data["meals.snack"] || [],
-              dinner: mealsMap.dinner || data["meals.dinner"] || [],
-            },
-          };
-        });
-        setWeekPlans(plans);
-      } catch (error) {
-        console.error("Error fetching week:", error);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchWeek();
-  }, [user, activeFamilyId, weekDays]);
-
-  if (authLoading || !authUser) {
-    return <AuthLoadingScreen />;
-  }
-
-  const navigateToDay = (dateStr: string) => {
-    if (dateStr === format(new Date(), "yyyy-MM-dd")) {
-      router.push("/today");
-    } else {
-      router.push(`/today?date=${dateStr}`);
-    }
-  };
-
-  if (loading) {
-    return (
-      <div className="flex justify-center p-12">
-        <Loader2 className="w-8 h-8 animate-spin text-soft-sage" />
-      </div>
-    );
-  }
+  const [offset, setOffset] = useState(0);
+  const today = new Date();
+  const { start, end } = planRange(addDays(today, offset * 7), "week");
+  const days = Array.from({ length: 7 }, (_, index) => addDays(start, index));
+  const { plans, loading, error, fromCache, retry } = usePlanRange(
+    dateKey(start),
+    dateKey(end),
+  );
+  const mealCount = Object.values(plans).reduce(
+    (count, plan) => count + plan.mealCount,
+    0,
+  );
+  const readyDays = Object.values(plans).filter(
+    (plan) => plan.mealCount > 0,
+  ).length;
 
   return (
-    <div className="mx-auto max-w-7xl pb-12">
-      <header className="mb-8 flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div>
-          <h1 className="font-display text-4xl font-semibold tracking-tight">
-            This week
-          </h1>
-          <p className="mt-1 text-muted-foreground">
-            {format(weekDays[0], "MMMM d")} —{" "}
-            {format(weekDays[6], "MMMM d, yyyy")}
-          </p>
+    <div className="mx-auto max-w-6xl space-y-6">
+      <header className="relative overflow-hidden rounded-[1.6rem] bg-forest px-6 py-7 text-paper sm:px-9 sm:py-9">
+        <div className="pointer-events-none absolute inset-0 bg-gingham opacity-60" />
+        <div className="relative flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <CalendarDays
+              aria-hidden="true"
+              className="mb-4 size-6 text-paper"
+            />
+            <h1 className="font-display text-4xl font-semibold sm:text-5xl">
+              Weekly menu
+            </h1>
+            <p className="mt-2 text-paper/85" aria-live="polite">
+              {format(start, "MMM d")} – {format(end, "MMM d, yyyy")}
+            </p>
+          </div>
+          {!loading && !error && (
+            <div className="border-t border-paper/25 pt-4 sm:border-l sm:border-t-0 sm:pl-5 sm:pt-0">
+              <p className="font-display text-2xl">
+                {readyDays} of 7 days planned
+              </p>
+              <p className="mt-1 text-sm text-paper/80">
+                {mealCount} {mealCount === 1 ? "meal" : "meals"} on the menu
+              </p>
+            </div>
+          )}
         </div>
       </header>
 
-      <div className="grid gap-3 md:gap-4 md:grid-cols-7 sm:grid-cols-2 grid-cols-1 pb-24 md:pb-0">
-        {weekDays.map((day) => {
-          const dateStr = format(day, "yyyy-MM-dd");
-          const plan = weekPlans[dateStr];
-          const isToday = isSameDay(day, new Date());
-
-          const breakfastCount = plan?.meals?.breakfast?.length || 0;
-          const lunchCount = plan?.meals?.lunch?.length || 0;
-          const dinnerCount = plan?.meals?.dinner?.length || 0;
-          const snackCount = plan?.meals?.snack?.length || 0;
-          const total = breakfastCount + lunchCount + dinnerCount + snackCount;
-
-          return (
-            <div
-              key={dateStr}
-              onClick={() => navigateToDay(dateStr)}
-              className={cn(
-                "flex md:flex-col items-center md:items-start p-3 md:p-4 rounded-xl md:rounded-2xl border transition-all hover:shadow-lg cursor-pointer min-h-[80px] md:h-full md:min-h-[200px] gap-3 md:gap-0",
-                isToday
-                  ? "recipe-card ring-1 ring-tomato/40"
-                  : "recipe-card hover:border-tomato/30",
-              )}
-            >
-              <div className="flex md:flex-col items-center md:items-start gap-3 md:gap-0 md:mb-4 w-16 md:w-full flex-shrink-0">
-                <span
-                  className={cn(
-                    "text-[10px] md:text-xs font-bold uppercase tracking-wider block md:mb-1 order-2 md:order-1",
-                    isToday ? "text-tomato" : "text-muted-foreground",
-                  )}
-                >
-                  {format(day, "EEE")}
-                </span>
-                <div
-                  className={cn(
-                    "text-lg md:text-2xl font-bold md:mx-auto md:w-10 md:h-10 flex items-center justify-center rounded-full order-1 md:order-2",
-                    isToday
-                      ? "md:bg-tomato md:text-white md:shadow-md text-tomato"
-                      : "text-foreground",
-                  )}
-                >
-                  {format(day, "d")}
-                </div>
-              </div>
-
-              <div className="h-10 w-px bg-stone-100 dark:bg-stone-800 md:hidden" />
-
-              <div className="flex-1 md:space-y-2 md:mt-auto text-xs w-full min-w-0">
-                {total === 0 ? (
-                  <div className="text-stone-300 dark:text-stone-600 md:h-20 flex items-center md:justify-center md:border-2 md:border-dashed md:border-stone-100 md:dark:border-stone-800 md:rounded-xl md:bg-stone-50/50 md:dark:bg-stone-900/20 italic">
-                    <span className="md:hidden">No meals planned</span>
-                    <span className="hidden md:inline">Empty</span>
-                  </div>
-                ) : (
-                  <div className="flex flex-row md:flex-col gap-2 md:gap-0 overflow-x-auto md:overflow-visible no-scrollbar">
-                    {plan?.meals?.breakfast?.length > 0 && (
-                      <div className="space-y-1 min-w-[80px] md:min-w-0">
-                        <span className="text-[10px] font-bold text-orange-400 block uppercase tracking-wider">
-                          Breakfast
-                        </span>
-                        {plan.meals.breakfast.map((m) => (
-                          <div
-                            key={m.id}
-                            className="truncate pl-2 border-l-2 border-orange-200 dark:border-orange-900 text-stone-600 dark:text-stone-300 py-0.5"
-                          >
-                            {m.name}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    {plan?.meals?.lunch?.length > 0 && (
-                      <div className="space-y-1 min-w-[80px] md:min-w-0">
-                        <span className="text-[10px] font-bold text-green-500 block uppercase tracking-wider">
-                          Lunch
-                        </span>
-                        {plan.meals.lunch.map((m) => (
-                          <div
-                            key={m.id}
-                            className="truncate pl-2 border-l-2 border-green-200 dark:border-green-900 text-stone-600 dark:text-stone-300 py-0.5"
-                          >
-                            {m.name}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    {plan?.meals?.snack?.length > 0 && (
-                      <div className="space-y-1 min-w-[80px] md:min-w-0">
-                        <span className="text-[10px] font-bold text-purple-400 block uppercase tracking-wider">
-                          Snack
-                        </span>
-                        {plan.meals.snack.map((m) => (
-                          <div
-                            key={m.id}
-                            className="truncate pl-2 border-l-2 border-purple-200 dark:border-purple-900 text-stone-600 dark:text-stone-300 py-0.5"
-                          >
-                            {m.name}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    {plan?.meals?.dinner?.length > 0 && (
-                      <div className="space-y-1 min-w-[80px] md:min-w-0">
-                        <span className="text-[10px] font-bold text-blue-400 block uppercase tracking-wider">
-                          Dinner
-                        </span>
-                        {plan.meals.dinner.map((m) => (
-                          <div
-                            key={m.id}
-                            className="truncate pl-2 border-l-2 border-blue-200 dark:border-blue-900 text-stone-600 dark:text-stone-300 py-0.5"
-                          >
-                            {m.name}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          );
-        })}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1 rounded-xl border bg-card p-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Previous week"
+            onClick={() => setOffset((value) => value - 1)}
+          >
+            <ChevronLeft className="size-5" />
+          </Button>
+          <Button variant="ghost" onClick={() => setOffset(0)}>
+            This week
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Next week"
+            onClick={() => setOffset((value) => value + 1)}
+          >
+            <ChevronRight className="size-5" />
+          </Button>
+        </div>
+        <Button variant="outline" asChild>
+          <Link href={`/grocery?week=${dateKey(start)}`}>
+            <ShoppingBasket className="mr-2 size-4" /> Market list
+          </Link>
+        </Button>
       </div>
+
+      {error ? (
+        <div className="rounded-2xl border bg-card p-5">
+          <p role="alert">
+            The menu couldn&apos;t load. Check your connection and try again.
+          </p>
+          <Button variant="outline" className="mt-3" onClick={retry}>
+            Retry
+          </Button>
+        </div>
+      ) : (
+        <>
+          {loading && (
+            <p role="status" className="text-sm text-muted-foreground">
+              Loading this menu…
+            </p>
+          )}
+          {fromCache && (
+            <p role="status" className="text-sm text-muted-foreground">
+              Showing the saved menu while it connects.
+            </p>
+          )}
+          {!loading && !fromCache && mealCount === 0 && (
+            <p className="rounded-2xl border border-dashed bg-card px-5 py-4 text-sm text-muted-foreground">
+              Pick any day below to plan breakfast, lunch, a snack, or dinner.
+            </p>
+          )}
+          <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
+            {days.map((day) => {
+              const key = dateKey(day);
+              const plan = plans[key];
+              const current = isSameDay(day, today);
+              return (
+                <li key={key} className="min-w-0">
+                  <Link
+                    href={dayHref(day, today)}
+                    aria-current={current ? "date" : undefined}
+                    className={cn(
+                      "group flex h-full min-h-28 flex-col gap-3 rounded-2xl border bg-card p-4 transition hover:border-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring xl:min-h-52",
+                      current && "border-primary/60 ring-1 ring-primary/20",
+                    )}
+                  >
+                    <div className="flex items-start justify-between gap-2 border-b pb-2">
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                          {format(day, "EEE")}
+                          {current ? " · Today" : ""}
+                        </p>
+                        <p className="font-display text-3xl leading-none">
+                          {format(day, "d")}
+                        </p>
+                      </div>
+                      <ArrowUpRight
+                        aria-hidden="true"
+                        className="size-4 shrink-0 text-muted-foreground group-hover:text-primary"
+                      />
+                    </div>
+                    {plan?.mealCount ? (
+                      MEAL_TYPES.map(
+                        (type) =>
+                          plan.meals[type].length > 0 && (
+                            <div key={type}>
+                              <p className="text-xs font-bold capitalize text-muted-foreground">
+                                {type}
+                              </p>
+                              <ul className="mt-1 space-y-1 text-sm">
+                                {plan.meals[type].map((meal) => (
+                                  <li
+                                    key={meal.id}
+                                    className="flex items-baseline gap-1 break-words [overflow-wrap:anywhere]"
+                                  >
+                                    {meal.completed && (
+                                      <>
+                                        <Check
+                                          className="size-3 shrink-0 self-center"
+                                          aria-hidden="true"
+                                        />
+                                        <span className="sr-only">Done:</span>
+                                      </>
+                                    )}
+                                    {meal.name}
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          ),
+                      )
+                    ) : (
+                      <p className="text-sm text-muted-foreground">
+                        {loading ? " " : "Plan a meal"}
+                      </p>
+                    )}
+                  </Link>
+                </li>
+              );
+            })}
+          </ol>
+        </>
+      )}
     </div>
   );
 }
