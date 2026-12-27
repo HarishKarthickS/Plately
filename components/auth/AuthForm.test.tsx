@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { AuthForm } from "./AuthForm";
 
@@ -22,6 +22,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 describe("AuthForm", () => {
+  afterEach(() => vi.unstubAllEnvs());
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -31,6 +32,14 @@ describe("AuthForm", () => {
 
     expect(screen.getByText("Pull up a chair")).toBeInTheDocument();
     expect(screen.getByText("Sign In")).toBeInTheDocument();
+  });
+  it("offers email sign-in without advertising a disabled Google provider", () => {
+    vi.stubEnv("NEXT_PUBLIC_GOOGLE_AUTH_ENABLED", "false");
+    render(<AuthForm />);
+    expect(
+      screen.queryByRole("button", { name: "Continue with Google" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Email")).toBeInTheDocument();
   });
 
   it("toggles to signup form", () => {

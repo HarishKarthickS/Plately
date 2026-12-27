@@ -28,3 +28,9 @@ The CLI starts a Firestore emulator for `demo-plately-rules` on loopback port 80
 The rules use Firebase's documented [field-difference restrictions](https://firebase.google.com/docs/firestore/security/rules-fields) and [post-batch document checks](https://firebase.google.com/docs/firestore/security/rules-conditions). [Firebase recommends emulator tests for rules](https://firebase.google.com/docs/firestore/security/test-rules-emulator).
 
 For a local browser walkthrough, start Auth and Firestore emulators with `firebase emulators:start --only auth,firestore --project demo-plately-rules`, set placeholder Firebase web configuration for that demo project, and set `NEXT_PUBLIC_USE_FIREBASE_EMULATORS=true` before `npm run dev`. The app connects to ports 9099 and 8089 only in development on localhost/127.0.0.1. This flag is ignored in production and on other origins. Use synthetic test accounts; no hosted Firebase credentials are required.
+
+## Fresh project rollout
+
+The new project is `plately-harish-karthick`, owned by the currently authorized account. Its standard Firestore database is in asia-south1 with deletion protection, and billing is disabled. The checked-in membership-scoped rules have been deployed there. The old project `mealplanner-9b154` and its data have not been changed or copied. Existing accounts and households do not carry over automatically; this deployment starts a new sign-in and kitchen space.
+
+Initial Firebase Authentication activation needs the project's console Get started step. Enable email/password before switching production. Keep NEXT_PUBLIC_GOOGLE_AUTH_ENABLED=false until Google sign-in has its own configured provider; the app then offers the working email flow without a nonfunctional Google button. Once providers are configured, verify actual owner/member create, invite, join, plan, grocery, rotation and outsider denial on the hosted app.
