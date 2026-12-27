@@ -1,8 +1,9 @@
 import { initializeApp, getApps, getApp } from "firebase/app";
-import { getAuth } from "firebase/auth";
+import { connectAuthEmulator, getAuth } from "firebase/auth";
 import {
   getFirestore,
   enableMultiTabIndexedDbPersistence,
+  connectFirestoreEmulator,
 } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
 
@@ -19,6 +20,23 @@ const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 const auth = getAuth(app);
 const db = getFirestore(app);
 const storage = getStorage(app);
+
+// Explicit, localhost-only development mode; production uses its configured provider.
+if (
+  typeof window !== "undefined" &&
+  process.env.NODE_ENV === "development" &&
+  process.env.NEXT_PUBLIC_USE_FIREBASE_EMULATORS === "true" &&
+  ["localhost", "127.0.0.1"].includes(window.location.hostname)
+) {
+  const local = window as Window & { __platelyEmulatorsConnected?: boolean };
+  if (!local.__platelyEmulatorsConnected) {
+    connectAuthEmulator(auth, "http://127.0.0.1:9099", {
+      disableWarnings: true,
+    });
+    connectFirestoreEmulator(db, "127.0.0.1", 8089);
+    local.__platelyEmulatorsConnected = true;
+  }
+}
 
 if (typeof window !== "undefined") {
   enableMultiTabIndexedDbPersistence(db).catch((err) => {

@@ -42,3 +42,16 @@ next-env.d.ts
 
 # Keep the blank-key setup template tracked.
 !.env.local.example
+
+# PWA files emitted by the production build
+/public/sw.js
+/public/swe-worker-*.js
+/public/workbox-*.js
+/public/fallback-*.js
+
+# Local Firebase emulator output
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+.firebase/
+.playwright-cli/

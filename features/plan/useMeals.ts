@@ -14,11 +14,14 @@ import {
 import { db } from "@/lib/firebase/config";
 import { useAuthStore } from "@/features/family/authStore";
 import { Meal } from "@/types";
+import { withoutUndefined } from "./planData";
 
 export function useMeals() {
   const { user, activeFamilyId } = useAuthStore();
   const [meals, setMeals] = useState<Meal[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!user || !activeFamilyId) {
@@ -31,17 +34,25 @@ export function useMeals() {
     const mealsRef = collection(db, "families", activeFamilyId, "meals");
     const q = query(mealsRef, orderBy("createdAt", "desc"));
 
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const fetchedMeals = snapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data(),
-      })) as Meal[];
-      setMeals(fetchedMeals);
-      setLoading(false);
-    });
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const fetchedMeals = snapshot.docs.map((doc) => ({
+          id: doc.id,
+          ...doc.data(),
+        })) as Meal[];
+        setMeals(fetchedMeals);
+        setLoading(false);
+      },
+      () => {
+        setMeals([]);
+        setLoading(false);
+        setError(true);
+      },
+    );
 
     return () => unsubscribe();
-  }, [user, activeFamilyId]);
+  }, [user, activeFamilyId, attempt]);
 
   const addMeal = async (
     mealData: Omit<
@@ -53,7 +64,7 @@ export function useMeals() {
     const docRef = await addDoc(
       collection(db, "families", activeFamilyId, "meals"),
       {
-        ...mealData,
+        ...withoutUndefined(mealData),
         createdBy: user.uid,
         familyId: activeFamilyId,
         createdAt: Date.now(),
@@ -65,7 +76,7 @@ export function useMeals() {
   const updateMeal = async (id: string, updates: Partial<Meal>) => {
     if (!user || !activeFamilyId) return;
     const mealRef = doc(db, "families", activeFamilyId, "meals", id);
-    await updateDoc(mealRef, updates);
+    await updateDoc(mealRef, withoutUndefined(updates));
   };
 
   const deleteMeal = async (id: string) => {
@@ -73,5 +84,17 @@ export function useMeals() {
     await deleteDoc(doc(db, "families", activeFamilyId, "meals", id));
   };
 
-  return { meals, loading, addMeal, updateMeal, deleteMeal };
+  return {
+    meals,
+    loading,
+    error,
+    addMeal,
+    updateMeal,
+    deleteMeal,
+    retry: () => {
+      setLoading(true);
+      setError(false);
+      setAttempt((value) => value + 1);
+    },
+  };
 }

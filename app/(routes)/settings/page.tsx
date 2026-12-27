@@ -7,6 +7,7 @@ import { useTheme } from "next-themes";
 import { Moon, Sun, Monitor, LogOut, Copy, Users } from "lucide-react";
 import { doc, getDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase/config";
+import { rotateKitchenInvite } from "@/features/family/familyAccess";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -27,6 +28,7 @@ interface FamilyMember {
 }
 
 interface FamilyData {
+  ownerId?: string;
   name?: string;
   inviteCode?: string;
   members?: Record<string, FamilyMember>;
@@ -43,6 +45,8 @@ export default function SettingsPage() {
   const router = useRouter();
 
   const [familyData, setFamilyData] = useState<FamilyData | null>(null);
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [inviteStatus, setInviteStatus] = useState("");
 
   useEffect(() => {
     if (!activeFamilyId) return;
@@ -65,9 +69,34 @@ export default function SettingsPage() {
     router.push("/");
   };
 
-  const copyInviteCode = () => {
-    if (familyData?.inviteCode) {
-      navigator.clipboard.writeText(familyData.inviteCode);
+  const copyInviteCode = async () => {
+    try {
+      if (familyData?.inviteCode)
+        await navigator.clipboard.writeText(familyData.inviteCode);
+      setInviteStatus(
+        "Invite copied. Share it only with the people joining your kitchen.",
+      );
+    } catch {
+      setInviteStatus("Please select the code and copy it manually.");
+    }
+  };
+
+  const refreshInvite = async () => {
+    if (!activeFamilyId) return;
+    setInviteBusy(true);
+    setInviteStatus("");
+    try {
+      const inviteCode = await rotateKitchenInvite(activeFamilyId);
+      setFamilyData((current) => ({ ...current, inviteCode }));
+      setInviteStatus(
+        "Fresh invite created. Previous codes can no longer add members.",
+      );
+    } catch {
+      setInviteStatus(
+        "The invite could not be updated. Check your connection and try again.",
+      );
+    } finally {
+      setInviteBusy(false);
     }
   };
 
@@ -101,12 +130,12 @@ export default function SettingsPage() {
               <CardDescription>Manage your shared kitchen.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
-              <div className="p-4 bg-stone-50 dark:bg-stone-900 rounded-xl flex items-center justify-between border border-stone-100 dark:border-stone-800">
-                <div>
+              <div className="p-4 bg-stone-50 dark:bg-stone-900 rounded-xl flex flex-wrap gap-4 items-center justify-between border border-stone-100 dark:border-stone-800">
+                <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-stone-500 dark:text-stone-400 mb-1">
                     Invite Code
                   </p>
-                  <p className="text-2xl font-mono tracking-wide font-bold text-text-dark dark:text-foreground select-all">
+                  <p className="break-all text-sm sm:text-base font-mono tracking-wide font-bold text-text-dark dark:text-foreground select-all">
                     {familyData.inviteCode || "..."}
                   </p>
                 </div>
@@ -119,6 +148,29 @@ export default function SettingsPage() {
                   <Copy className="mr-2 h-4 w-4" /> Copy
                 </Button>
               </div>
+              {familyData.ownerId === authUser.uid && (
+                <div className="space-y-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={inviteBusy}
+                    onClick={refreshInvite}
+                  >
+                    {inviteBusy ? "Creating invite…" : "Create a fresh invite"}
+                  </Button>
+                  <p className="text-xs text-stone-500">
+                    A fresh code revokes earlier invitations. Existing kitchen
+                    members stay joined. Older short codes need to be replaced
+                    before anyone new joins.
+                  </p>
+                </div>
+              )}
+              <p
+                role="status"
+                className="text-sm text-stone-600 dark:text-stone-300"
+              >
+                {inviteStatus}
+              </p>
 
               <div>
                 <h3 className="text-sm font-bold text-text-dark dark:text-foreground mb-3">

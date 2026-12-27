@@ -17,16 +17,22 @@ export function KitchenHeader() {
   const [open, setOpen] = useState(false);
 
   return (
-    <header className="sticky top-0 z-40 flex h-14 items-center justify-between border-b border-forest/10 bg-linen/90 px-4 backdrop-blur-md md:hidden">
+    <header className="sticky top-0 z-40 flex h-14 items-center justify-between border-b border-forest/10 bg-linen/90 px-4 backdrop-blur-md dark:border-border dark:bg-card md:hidden">
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetTrigger asChild>
-          <Button variant="ghost" size="icon" className="-ml-2">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="-ml-2"
+            aria-label="Open cookbook chapters"
+          >
             <Menu className="h-6 w-6" />
           </Button>
         </SheetTrigger>
         <SheetContent
           side="left"
-          className="w-80 border-r border-forest/10 bg-linen p-0"
+          aria-describedby={undefined}
+          className="w-80 max-w-full overflow-y-auto border-r border-forest/10 bg-linen p-0 dark:border-border dark:bg-card"
         >
           <SheetTitle className="sr-only">Navigation Menu</SheetTitle>
           <CookbookNav onClose={() => setOpen(false)} />

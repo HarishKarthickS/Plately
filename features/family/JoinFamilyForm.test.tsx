@@ -3,7 +3,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { JoinFamilyForm } from "./JoinFamilyForm";
 import { useAuthStore } from "@/features/family/authStore";
 import { useRouter } from "next/navigation";
-import { getDocs, updateDoc } from "firebase/firestore";
+import { joinKitchen } from "./familyAccess";
 
 import type { Mock } from "vitest";
 
@@ -31,6 +31,7 @@ vi.mock("firebase/firestore", () => ({
 vi.mock("@/lib/firebase/config", () => ({
   db: {},
 }));
+vi.mock("./familyAccess", () => ({ joinKitchen: vi.fn() }));
 
 describe("JoinFamilyForm", () => {
   const mockRouterPush = vi.fn();
@@ -62,15 +63,7 @@ describe("JoinFamilyForm", () => {
   });
 
   it("joins a family on valid code", async () => {
-    (getDocs as Mock).mockResolvedValue({
-      empty: false,
-      docs: [
-        {
-          id: "family-id-1",
-          data: () => ({ members: {} }),
-        },
-      ],
-    });
+    (joinKitchen as Mock).mockResolvedValue("family-id-1");
 
     render(<JoinFamilyForm />);
 
@@ -80,8 +73,10 @@ describe("JoinFamilyForm", () => {
     fireEvent.click(screen.getByRole("button", { name: /Join Family/i }));
 
     await waitFor(() => {
-      expect(getDocs).toHaveBeenCalled();
-      expect(updateDoc).toHaveBeenCalled(); // Should call twice (family and user)
+      expect(joinKitchen).toHaveBeenCalledWith(
+        "CODE123",
+        expect.objectContaining({ uid: "u1" }),
+      );
       expect(mockSetActiveFamilyId).toHaveBeenCalledWith("family-id-1");
       expect(mockSetProfile).toHaveBeenCalled();
       expect(mockRouterPush).toHaveBeenCalledWith("/today");
@@ -89,10 +84,9 @@ describe("JoinFamilyForm", () => {
   });
 
   it("shows error on invalid code", async () => {
-    (getDocs as Mock).mockResolvedValue({
-      empty: true,
-      docs: [],
-    });
+    (joinKitchen as Mock).mockRejectedValue(
+      new Error("Invalid invite code. Please try again."),
+    );
 
     render(<JoinFamilyForm />);
 

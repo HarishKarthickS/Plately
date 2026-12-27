@@ -27,7 +27,11 @@ export const CHAPTERS = [
 
 export function Wordmark({ compact = false }: { compact?: boolean }) {
   return (
-    <Link href="/today" className="group inline-flex items-center gap-2.5">
+    <Link
+      href="/today"
+      aria-label="Plately home"
+      className="group inline-flex items-center gap-2.5"
+    >
       <span className="relative grid h-9 w-9 place-items-center rounded-[0.85rem] bg-forest text-linen shadow-[0_6px_0_#c45a28] transition-transform group-hover:-rotate-3">
         <UtensilsCrossed className="h-[18px] w-[18px]" strokeWidth={2.2} />
       </span>
@@ -57,7 +61,7 @@ export function CookbookNav({
     >
       <div className="px-5 pb-6 pt-7">
         <Wordmark />
-        <p className="mt-3 font-display text-[13px] italic text-tomato">
+        <p className="mt-3 font-display text-[13px] italic text-[#a1401d] dark:text-primary">
           Family recipes, this week.
         </p>
       </div>
@@ -74,8 +78,8 @@ export function CookbookNav({
                 className={cn(
                   "flex items-center justify-between rounded-2xl px-3 py-2.5 text-[14px] transition-colors",
                   active
-                    ? "bg-tomato/12 font-semibold text-tomato"
-                    : "text-foreground/70 hover:bg-forest/6 hover:text-foreground",
+                    ? "bg-tomato/10 font-semibold text-[#a1401d] dark:text-primary"
+                    : "text-muted-foreground hover:bg-forest/5 hover:text-foreground dark:hover:bg-muted",
                 )}
               >
                 <span className="font-display tracking-tight">
@@ -90,8 +94,8 @@ export function CookbookNav({
         })}
       </ul>
 
-      <div className="mt-auto border-t border-dashed border-forest/15 p-4">
-        <div className="flex items-center gap-3 rounded-2xl bg-paper px-3 py-2.5 shadow-[inset_0_0_0_1px_rgba(31,58,46,0.08)]">
+      <div className="mt-auto border-t border-dashed border-forest/15 p-4 dark:border-border">
+        <div className="flex items-center gap-3 rounded-2xl bg-paper px-3 py-2.5 shadow-[inset_0_0_0_1px_rgba(31,58,46,0.08)] dark:bg-muted">
           <div className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-full bg-yolk/40 text-ink">
             {user?.photoURL ? (
               <Image
@@ -117,7 +121,7 @@ export function CookbookNav({
           <button
             type="button"
             onClick={() => signOut()}
-            className="rounded-xl p-2 text-muted-foreground transition-colors hover:bg-tomato/10 hover:text-tomato"
+            className="rounded-xl p-2 text-muted-foreground transition-colors hover:bg-tomato/10 hover:text-[#a1401d] dark:hover:text-primary"
             title="Sign Out"
           >
             <LogOut className="h-4 w-4" />

@@ -1,18 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderHook, waitFor, act } from "@testing-library/react";
+import { renderHook, waitFor } from "@testing-library/react";
 import { usePlan } from "./usePlan";
 import { useAuthStore } from "@/features/family/authStore";
 import type { Mock } from "vitest";
-import { MealEntry } from "@/types";
-import { doc, onSnapshot, setDoc, updateDoc } from "firebase/firestore";
+import { doc, onSnapshot, runTransaction } from "firebase/firestore";
 
 vi.mock("firebase/firestore", () => ({
   doc: vi.fn(),
   onSnapshot: vi.fn(),
-  setDoc: vi.fn(),
-  updateDoc: vi.fn(),
-  arrayUnion: vi.fn(),
-  arrayRemove: vi.fn(),
+  runTransaction: vi.fn(),
   getFirestore: vi.fn(),
 }));
 
@@ -65,94 +61,78 @@ describe("usePlan", () => {
     });
     // plan stays null or whatever initial state, loading becomes false
     expect(result.current.dayPlan).toBeNull();
+    expect(result.current.error).toBe(true);
   });
 
-  it("should add meal to day", async () => {
+  it("removes a legacy slot entry by ID without removing a concurrent addition", async () => {
     (onSnapshot as Mock).mockImplementation((ref, callback) => {
       callback({ exists: () => false });
       return vi.fn();
     });
-
-    const { result } = renderHook(() => usePlan("2024-01-01"));
-
-    await act(async () => {
-      await result.current.addMealToDay("breakfast", {
-        name: "Eggs",
-        mealId: "123",
-        mealType: "breakfast",
-      } as unknown as MealEntry);
-    });
-
-    expect(setDoc).toHaveBeenCalledWith(
-      "mock-doc-ref",
-      expect.objectContaining({
-        meals: {
-          breakfast: undefined, // arrayUnion mock returns undefined in basic mock, but called structure is what matters
-        },
+    const target = {
+      id: "target",
+      name: "Toast",
+      mealType: "breakfast",
+      completed: false,
+    } as const;
+    const concurrent = { ...target, id: "other", name: "Tea" };
+    const update = vi.fn();
+    (runTransaction as Mock).mockImplementation((_db, transact) =>
+      transact({
+        get: async () => ({
+          exists: () => true,
+          data: () => ({ "meals.breakfast": [target, concurrent] }),
+        }),
+        update,
       }),
-      { merge: true },
     );
-  });
-
-  it("should remove meal from day", async () => {
-    (onSnapshot as Mock).mockImplementation((ref, callback) => {
-      callback({ exists: () => false });
-      // callback({ exists: () => true, data: () => ({ meals: { breakfast: [{id: "1"}] } }) });
-      return vi.fn();
-    });
 
     const { result } = renderHook(() => usePlan("2024-01-01"));
+    await result.current.removeMealFromDay("breakfast", target);
 
-    await result.current.removeMealFromDay("breakfast", {
-      id: "1",
-    } as unknown as MealEntry);
-
-    expect(updateDoc).toHaveBeenCalledWith(
+    expect(update).toHaveBeenCalledWith(
       "mock-doc-ref",
       expect.objectContaining({
-        "meals.breakfast": undefined, // arrayRemove mock
+        "meals.breakfast": [concurrent],
       }),
     );
   });
 
-  it("should toggle meal completion (uncheck)", async () => {
-    const mockPlan = {
-      id: "2024-01-01",
-      date: "2024-01-01",
-      familyId: "family1",
-      meals: {
-        breakfast: [
-          { id: "m1", name: "Toast", completed: true, completedAt: 12345 },
-        ],
-      },
-    };
-
+  it("checks off the requested meal while retaining the newest slot contents", async () => {
+    const target = {
+      id: "target",
+      name: "Toast",
+      mealType: "breakfast",
+      completed: false,
+    } as const;
+    const concurrent = { ...target, id: "other", name: "Tea" };
     (onSnapshot as Mock).mockImplementation((ref, callback) => {
       callback({
         exists: () => true,
-        data: () => mockPlan,
+        data: () => ({ meals: { breakfast: [target] } }),
       });
       return vi.fn();
     });
-
+    const update = vi.fn();
+    (runTransaction as Mock).mockImplementation((_db, transact) =>
+      transact({
+        get: async () => ({
+          exists: () => true,
+          data: () => ({ meals: { breakfast: [target, concurrent] } }),
+        }),
+        update,
+      }),
+    );
     const { result } = renderHook(() => usePlan("2024-01-01"));
+    await result.current.toggleMealCompletion("breakfast", target);
 
-    await waitFor(() => expect(result.current.dayPlan).not.toBeNull());
-
-    const mealEntry = result.current.dayPlan!.meals.breakfast[0];
-
-    await result.current.toggleMealCompletion("breakfast", mealEntry);
-
-    expect(updateDoc).toHaveBeenCalledWith(
+    expect(update).toHaveBeenCalledWith(
       "mock-doc-ref",
       expect.objectContaining({
-        "meals.breakfast": expect.arrayContaining([
-          expect.objectContaining({
-            id: "m1",
-            completed: false,
-            // completedAt should be undefined/deleted, hard to check strict undefined in arrayContaining but usually fine
-          }),
-        ]),
+        "meals.breakfast": [
+          { ...target, completed: true, completedAt: expect.any(Number) },
+          concurrent,
+        ],
       }),
     );
   });
@@ -161,6 +141,6 @@ describe("usePlan", () => {
     (useAuthStore as unknown as Mock).mockReturnValue({ user: null });
     const { result } = renderHook(() => usePlan("2024-01-01"));
     await result.current.addMealToDay("breakfast", {} as any); // eslint-disable-line @typescript-eslint/no-explicit-any
-    expect(setDoc).not.toHaveBeenCalled();
+    expect(runTransaction).not.toHaveBeenCalled();
   });
 });

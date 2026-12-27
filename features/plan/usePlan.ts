@@ -1,151 +1,97 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import {
-  doc,
-  onSnapshot,
-  setDoc,
-  updateDoc,
-  arrayUnion,
-  arrayRemove,
-} from "firebase/firestore";
+import { doc, onSnapshot, runTransaction } from "firebase/firestore";
 import { db } from "@/lib/firebase/config";
 import { useAuthStore } from "@/features/family/authStore";
-import { DayPlan, MealEntry, MealType } from "@/types";
+import type { DayPlan, MealEntry, MealType } from "@/types";
+import { readDayPlan, withoutUndefined } from "./planData";
+import { usePlannerActions } from "./usePlannerActions";
 
 export function usePlan(date: string) {
   const { user, activeFamilyId } = useAuthStore();
-  const [dayPlan, setDayPlan] = useState<DayPlan | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { addMealToDate } = usePlannerActions();
+  const key = JSON.stringify([user?.uid, activeFamilyId, date]);
+  const [result, setResult] = useState<{
+    key: string;
+    plan: DayPlan | null;
+    error?: boolean;
+  }>();
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (!user || !activeFamilyId || !date) {
-      const timer = setTimeout(() => {
-        setDayPlan(null);
-        setLoading(false);
-      }, 0);
-      return () => clearTimeout(timer);
-    }
-
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setLoading(true);
-    const dayPlanRef = doc(db, "families", activeFamilyId, "dayPlans", date);
-
-    const unsubscribe = onSnapshot(
-      dayPlanRef,
-      (docSnap) => {
-        if (docSnap.exists()) {
-          const data = docSnap.data();
-          const mealsMap = data.meals || {};
-
-          setDayPlan({
-            id: data.id || date,
-            date: data.date || date,
-            familyId: activeFamilyId,
-            updatedAt: data.updatedAt || 0,
-            mealCount: data.mealCount || 0,
-            meals: {
-              breakfast: mealsMap.breakfast || data["meals.breakfast"] || [],
-              lunch: mealsMap.lunch || data["meals.lunch"] || [],
-              snack: mealsMap.snack || data["meals.snack"] || [],
-              dinner: mealsMap.dinner || data["meals.dinner"] || [],
-            },
-          });
-        } else {
-          setDayPlan({
-            id: date,
+    if (!user || !activeFamilyId || !date) return;
+    return onSnapshot(
+      doc(db, "families", activeFamilyId, "dayPlans", date),
+      (snapshot) =>
+        setResult({
+          key,
+          plan: readDayPlan(
             date,
-            familyId: activeFamilyId,
-            updatedAt: 0,
-            mealCount: 0,
-            meals: {
-              breakfast: [],
-              lunch: [],
-              snack: [],
-              dinner: [],
-            },
-          });
-        }
-        setLoading(false);
-      },
-      () => {
-        setLoading(false);
-      },
+            activeFamilyId,
+            snapshot.exists() ? snapshot.data() : undefined,
+          ),
+        }),
+      () => setResult({ key, plan: null, error: true }),
     );
+  }, [user, activeFamilyId, date, key, attempt]);
 
-    return () => unsubscribe();
-  }, [user, activeFamilyId, date]);
+  const current = result?.key === key ? result : undefined;
 
-  const addMealToDay = async (
+  const addMealToDay = (
     type: MealType,
     meal: Omit<MealEntry, "id" | "completed">,
+  ) => addMealToDate(date, type, meal);
+
+  const updateSlot = async (
+    type: MealType,
+    entry: MealEntry,
+    update: (slot: MealEntry[]) => MealEntry[],
   ) => {
     if (!user || !activeFamilyId || !date) return;
-
-    const dayPlanRef = doc(db, "families", activeFamilyId, "dayPlans", date);
-    const newEntry: MealEntry = {
-      ...meal,
-      id: crypto.randomUUID(),
-      completed: false,
-      mealType: type,
-    };
-
-    await setDoc(
-      dayPlanRef,
-      {
-        id: date,
-        date,
-        familyId: activeFamilyId,
+    const ref = doc(db, "families", activeFamilyId, "dayPlans", date);
+    await runTransaction(db, async (transaction) => {
+      const snapshot = await transaction.get(ref);
+      if (!snapshot.exists()) return;
+      const slot = readDayPlan(date, activeFamilyId, snapshot.data()).meals[
+        type
+      ];
+      if (!slot.some((meal) => meal.id === entry.id)) return;
+      transaction.update(ref, {
+        [`meals.${type}`]: update(slot),
         updatedAt: Date.now(),
-        meals: {
-          [type]: arrayUnion(newEntry),
-        },
-      },
-      { merge: true },
+      });
+    });
+  };
+
+  const removeMealFromDay = (type: MealType, entry: MealEntry) =>
+    updateSlot(type, entry, (slot) =>
+      slot.filter((meal) => meal.id !== entry.id),
     );
-  };
 
-  const removeMealFromDay = async (type: MealType, entry: MealEntry) => {
-    if (!user || !activeFamilyId || !date) return;
-    const dayPlanRef = doc(db, "families", activeFamilyId, "dayPlans", date);
-
-    await updateDoc(dayPlanRef, {
-      [`meals.${type}`]: arrayRemove(entry),
-      updatedAt: Date.now(),
-    });
-  };
-
-  const toggleMealCompletion = async (type: MealType, entry: MealEntry) => {
-    if (!user || !activeFamilyId || !date || !dayPlan) return;
-
-    const currentList = dayPlan.meals[type];
-    const updatedList = currentList.map((m) => {
-      if (m.id === entry.id) {
-        const newCompleted = !m.completed;
-        const newEntry: MealEntry = {
-          ...m,
-          completed: newCompleted,
-          completedAt: newCompleted ? Date.now() : undefined,
-        };
-
-        if (!newCompleted) {
-          delete newEntry.completedAt;
-        }
-        return newEntry;
-      }
-      return m;
-    });
-
-    const dayPlanRef = doc(db, "families", activeFamilyId, "dayPlans", date);
-    await updateDoc(dayPlanRef, {
-      [`meals.${type}`]: updatedList,
-      updatedAt: Date.now(),
-    });
+  const toggleMealCompletion = (type: MealType, entry: MealEntry) => {
+    const completed = !entry.completed;
+    return updateSlot(type, entry, (slot) =>
+      slot.map((meal) =>
+        meal.id === entry.id
+          ? withoutUndefined({
+              ...meal,
+              completed,
+              completedAt: completed ? Date.now() : undefined,
+            })
+          : meal,
+      ),
+    );
   };
 
   return {
-    dayPlan,
-    loading,
+    dayPlan: current?.plan ?? null,
+    loading: Boolean(user && activeFamilyId && date && !current),
+    error: current?.error,
+    retry: () => {
+      setResult(undefined);
+      setAttempt((value) => value + 1);
+    },
     addMealToDay,
     removeMealFromDay,
     toggleMealCompletion,

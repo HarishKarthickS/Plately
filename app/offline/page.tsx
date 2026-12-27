@@ -1,16 +1,26 @@
+import Link from "next/link";
 import { CloudOff } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 export default function OfflinePage() {
   return (
-    <div className="flex h-screen items-center justify-center bg-warm-white dark:bg-background">
-      <div className="flex h-[80vh] flex-col items-center justify-center text-center">
-        <CloudOff className="h-16 w-16 text-muted-foreground mb-4" />
-        <h1 className="text-2xl font-bold">You are offline</h1>
-        <p className="text-muted-foreground mt-2 max-w-sm">
-          Don&apos;t worry, you can still view and modify your meal plans!
-          Changes will sync when you come back online.
+    <main className="grid min-h-screen place-items-center px-4 py-10">
+      <div className="w-full max-w-md rounded-3xl border bg-card p-8 text-center">
+        <CloudOff
+          aria-hidden="true"
+          className="mx-auto mb-4 size-8 text-muted-foreground"
+        />
+        <h1 className="font-display text-4xl font-semibold">
+          You&apos;re offline
+        </h1>
+        <p className="mx-auto mt-3 text-muted-foreground">
+          This page needs an internet connection. Your daily menu may be
+          available if you opened it on this device before.
         </p>
+        <Button asChild className="mt-6">
+          <Link href="/today">Open daily menu</Link>
+        </Button>
       </div>
-    </div>
+    </main>
   );
 }

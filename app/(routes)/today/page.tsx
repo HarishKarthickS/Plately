@@ -1,346 +1,411 @@
 "use client";
 
 import { Suspense, useState } from "react";
-import { format, parseISO, isValid, addDays } from "date-fns";
-import { useSearchParams, useRouter } from "next/navigation";
+import Link from "next/link";
+import { addDays, format, isValid, parseISO } from "date-fns";
+import { useSearchParams } from "next/navigation";
 import {
   ChevronLeft,
   ChevronRight,
   Plus,
-  CheckCircle2,
-  Circle,
-  Loader2,
+  Trash2,
+  Utensils,
 } from "lucide-react";
-import { FloatingActionButton } from "@/components/ui/floating-action-button";
-
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
-  DialogTrigger,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
-  DialogDescription,
+  DialogTrigger,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { usePlan } from "@/features/plan/usePlan";
-import { useRequireAuth, AuthLoadingScreen } from "@/lib/hooks/useRequireAuth";
-import { cn } from "@/lib/utils/cn";
-import { MealType, Meal } from "@/types";
 import { useMeals } from "@/features/plan/useMeals";
+import { dateKey, dayHref, MEAL_TYPES } from "@/features/plan/planData";
+import { useOnline } from "@/lib/hooks/useOnline";
+import type { MealEntry, MealType } from "@/types";
 
-import { searchFood } from "@/features/nutrition/searchFood";
+const MAX_MEAL_NAME = 100;
+const nameKey = (name: string) =>
+  name.trim().replace(/\s+/g, " ").toLowerCase();
 
-const MEAL_TYPES: MealType[] = ["breakfast", "lunch", "snack", "dinner"];
-
-function TodayContent() {
-  const { user: authUser, loading: authLoading } = useRequireAuth();
-  const searchParams = useSearchParams();
-  const router = useRouter();
-  const dateParam = searchParams.get("date");
-
-  let currentDate = new Date();
-  if (dateParam) {
-    const parsed = parseISO(dateParam);
-    if (isValid(parsed)) {
-      currentDate = parsed;
-    }
-  }
-
-  const dateKey = format(currentDate, "yyyy-MM-dd");
+function Day({ date }: { date: Date }) {
+  const plan = usePlan(dateKey(date));
   const {
-    dayPlan,
-    loading,
-    addMealToDay,
-    removeMealFromDay,
-    toggleMealCompletion,
-  } = usePlan(dateKey);
+    meals: recipes,
+    addMeal,
+    loading: recipesLoading,
+    error: recipeError,
+    retry: retryRecipes,
+  } = useMeals();
+  const [activeSlot, setActiveSlot] = useState<MealType | null>(null);
+  const [name, setName] = useState("");
+  const [savedMeal, setSavedMeal] = useState<{ id: string; name: string }>();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [formError, setFormError] = useState("");
+  const [issue, setIssue] = useState("");
+  const [status, setStatus] = useState("");
+  const online = useOnline();
 
-  const displayDate = format(currentDate, "EEEE, MMMM d");
+  const recipe = recipes.find((meal) => nameKey(meal.name) === nameKey(name));
+  const suggestions = name.trim()
+    ? recipes
+        .filter((meal) => nameKey(meal.name).includes(nameKey(name)))
+        .slice(0, 5)
+    : recipes.slice(0, 5);
+  const allMeals = MEAL_TYPES.flatMap(
+    (type) => plan.dayPlan?.meals[type] ?? [],
+  );
+  const completed = allMeals.filter((meal) => meal.completed).length;
+  const canEdit = online && !plan.loading && !plan.error && busy === null;
 
-  const changeDate = (days: number) => {
-    const newDate = addDays(currentDate, days);
-    router.push(`/today?date=${format(newDate, "yyyy-MM-dd")}`);
-  };
-
-  const [addDialogOpen, setAddDialogOpen] = useState(false);
-  const [activeMealType, setActiveMealType] = useState<MealType | null>(null);
-  const [quickAddName, setQuickAddName] = useState("");
-  const [showSuggestions, setShowSuggestions] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const { meals: familyMeals, addMeal } = useMeals();
-
-  if (authLoading || !authUser) {
-    return <AuthLoadingScreen />;
+  async function add(event: React.FormEvent) {
+    event.preventDefault();
+    const clean = name.trim().replace(/\s+/g, " ");
+    if (!activeSlot || !clean || !canEdit || recipesLoading || recipeError)
+      return;
+    setBusy("add");
+    setFormError("");
+    try {
+      let id =
+        recipe?.id ??
+        (nameKey(savedMeal?.name ?? "") === nameKey(clean)
+          ? savedMeal?.id
+          : undefined);
+      if (!id) {
+        id = await addMeal({ name: clean, tags: [] });
+        if (!id) throw new Error("The active kitchen changed.");
+        setSavedMeal({ id, name: clean });
+      }
+      await plan.addMealToDay(activeSlot, {
+        mealId: id,
+        name: recipe?.name ?? clean,
+        notes: recipe?.notes,
+        nutrition: recipe?.nutrition,
+        mealType: activeSlot,
+      });
+      setActiveSlot(null);
+      setName("");
+      setSavedMeal(undefined);
+      setStatus(`${clean} added to ${activeSlot}.`);
+    } catch {
+      setFormError("The meal couldn't be added to this day. Try again.");
+    } finally {
+      setBusy(null);
+    }
   }
 
-  const filteredSuggestions = quickAddName
-    ? familyMeals.filter((m) =>
-        m.name.toLowerCase().includes(quickAddName.toLowerCase()),
-      )
-    : [];
-
-  const handleQuickAdd = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeMealType || !quickAddName.trim() || isSubmitting) return;
-
-    setIsSubmitting(true);
+  async function update(type: MealType, meal: MealEntry, remove: boolean) {
+    if (!canEdit) return;
+    setBusy(meal.id);
+    setIssue("");
+    setStatus("");
     try {
-      const existingMeal = familyMeals.find(
-        (m) => m.name.toLowerCase() === quickAddName.trim().toLowerCase(),
-      );
-
-      let finalMealId = existingMeal?.id;
-      let nutritionToAdd = existingMeal?.nutrition;
-      let prepTimeToAdd = existingMeal?.prepTime || 0;
-      let tagsToAdd = existingMeal?.tags || [];
-      let notesToAdd = existingMeal?.notes || "";
-      let ingredientsToAdd = existingMeal?.ingredients || [];
-
-      if (!finalMealId) {
-        try {
-          const enrichedData = await searchFood(quickAddName.trim());
-          if (enrichedData) {
-            nutritionToAdd = enrichedData.nutrition;
-            prepTimeToAdd = enrichedData.prepTime;
-            tagsToAdd = enrichedData.tags;
-            ingredientsToAdd = enrichedData.ingredients;
-            if (enrichedData.description) notesToAdd = enrichedData.description;
-          }
-        } catch (err) {
-          console.warn("Nutrition fetch failed", err);
-        }
-
-        try {
-          const newId = await addMeal({
-            name: quickAddName.trim(),
-            notes: notesToAdd,
-            tags: tagsToAdd,
-            prepTime: prepTimeToAdd,
-            nutrition: nutritionToAdd,
-            ingredients: ingredientsToAdd,
-          });
-          finalMealId = newId;
-        } catch (err) {
-          console.error("Failed to create new meal", err);
-          finalMealId = crypto.randomUUID();
-        }
+      if (remove) {
+        await plan.removeMealFromDay(type, meal);
+        setStatus(`${meal.name} removed from ${type}.`);
+      } else {
+        await plan.toggleMealCompletion(type, meal);
       }
-
-      await addMealToDay(activeMealType, {
-        mealId: finalMealId!,
-        name: quickAddName.trim(),
-        notes: notesToAdd,
-        mealType: activeMealType,
-        nutrition: nutritionToAdd,
-      });
-
-      setQuickAddName("");
-      setAddDialogOpen(false);
-      setShowSuggestions(false);
+    } catch {
+      setIssue("The meal couldn't be updated. Try again.");
     } finally {
-      setIsSubmitting(false);
+      setBusy(null);
     }
-  };
-
-  const selectSuggestion = (meal: Meal) => {
-    setQuickAddName(meal.name);
-    setShowSuggestions(false);
-  };
+  }
 
   return (
-    <div className="mx-auto max-w-3xl pb-24">
-      <header className="mb-8 flex items-center justify-between">
-        <Button variant="ghost" size="icon" onClick={() => changeDate(-1)}>
-          <ChevronLeft className="h-5 w-5" />
-        </Button>
-        <div className="text-center">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-tomato">
-            {dateKey === format(new Date(), "yyyy-MM-dd")
-              ? "Tonight's spread"
-              : "A day's spread"}
-          </p>
-          <h1 className="mt-1 font-display text-3xl font-semibold tracking-tight">
-            {displayDate}
-          </h1>
+    <div className="mx-auto max-w-4xl space-y-6">
+      <header className="overflow-hidden rounded-[1.6rem] bg-forest px-5 py-7 text-paper sm:px-8">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="flex items-center gap-2 text-sm font-semibold text-paper/85">
+              <Utensils aria-hidden="true" className="size-4" /> Daily menu
+            </p>
+            <h1 className="mt-2 font-display text-4xl font-semibold sm:text-5xl">
+              {format(date, "EEEE, MMM d")}
+            </h1>
+            {!plan.loading && !plan.error && allMeals.length > 0 && (
+              <p className="mt-3 text-sm text-paper/85">
+                {completed} of {allMeals.length} meals checked off
+              </p>
+            )}
+          </div>
+          <nav
+            aria-label="Change menu date"
+            className="flex items-center gap-1 rounded-xl border border-paper/40 p-1"
+          >
+            <Button
+              className="hover:bg-paper/15 hover:text-paper"
+              variant="ghost"
+              size="icon"
+              asChild
+            >
+              <Link href={dayHref(addDays(date, -1))} aria-label="Previous day">
+                <ChevronLeft className="size-5" />
+              </Link>
+            </Button>
+            <Button
+              className="hover:bg-paper/15 hover:text-paper"
+              variant="ghost"
+              asChild
+            >
+              <Link href="/today">Today</Link>
+            </Button>
+            <Button
+              className="hover:bg-paper/15 hover:text-paper"
+              variant="ghost"
+              size="icon"
+              asChild
+            >
+              <Link href={dayHref(addDays(date, 1))} aria-label="Next day">
+                <ChevronRight className="size-5" />
+              </Link>
+            </Button>
+          </nav>
         </div>
-        <Button variant="ghost" size="icon" onClick={() => changeDate(1)}>
-          <ChevronRight className="h-5 w-5" />
-        </Button>
       </header>
 
-      <div className="space-y-6">
-        {MEAL_TYPES.map((type) => {
-          const meals = dayPlan?.meals?.[type] || [];
-          return (
-            <section key={type} className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="font-display text-xl font-semibold capitalize text-forest dark:text-basil">
-                  {type}
-                </h2>
-                <Dialog
-                  open={addDialogOpen && activeMealType === type}
-                  onOpenChange={(open) => {
-                    setAddDialogOpen(open);
-                    if (open) setActiveMealType(type);
-                  }}
+      {!online && (
+        <p
+          role="status"
+          className="rounded-xl border bg-card px-4 py-3 text-sm"
+        >
+          You&apos;re offline. Your saved menu may still be visible. Reconnect
+          to make changes.
+        </p>
+      )}
+      <p
+        role="status"
+        className={status ? "rounded-xl border bg-card p-3 text-sm" : "sr-only"}
+      >
+        {status}
+      </p>
+      {issue && (
+        <p
+          role="alert"
+          className="rounded-xl border border-destructive/40 bg-card p-3 text-sm"
+        >
+          {issue}
+        </p>
+      )}
+      {plan.loading ? (
+        <p role="status">Loading the menu…</p>
+      ) : plan.error ? (
+        <div className="rounded-xl border bg-card p-5">
+          <p role="alert">This menu couldn&apos;t load.</p>
+          <Button variant="outline" className="mt-3" onClick={plan.retry}>
+            Retry
+          </Button>
+        </div>
+      ) : (
+        <>
+          {allMeals.length === 0 && (
+            <p className="rounded-xl border border-dashed bg-card p-4 text-sm text-muted-foreground">
+              Start with any meal below. Choose a saved recipe or enter a new
+              meal to reuse later.
+            </p>
+          )}
+          <div className="grid items-start gap-4 sm:grid-cols-2">
+            {MEAL_TYPES.map((type) => {
+              const meals = plan.dayPlan?.meals[type] ?? [];
+              return (
+                <section
+                  key={type}
+                  className="rounded-2xl border bg-card p-4 sm:p-5"
                 >
-                  <DialogTrigger asChild>
-                    <Button variant="ghost" size="sm" className="h-8">
-                      <Plus className="mr-1 h-3 w-3" /> Add
-                    </Button>
-                  </DialogTrigger>
-                  <DialogContent>
-                    <DialogHeader>
-                      <DialogTitle>Add to {type}</DialogTitle>
-                      <DialogDescription>
-                        Quickly add a meal to your {type} plan.
-                      </DialogDescription>
-                    </DialogHeader>
-                    <form
-                      onSubmit={handleQuickAdd}
-                      className="space-y-4 pt-4 relative"
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="font-display text-2xl font-semibold capitalize">
+                      {type}
+                    </h2>
+                    <Dialog
+                      open={activeSlot === type}
+                      onOpenChange={(open) => {
+                        if (busy === "add") return;
+                        setActiveSlot(open ? type : null);
+                        setFormError("");
+                        setName("");
+                      }}
                     >
-                      <div className="relative">
-                        <Input
-                          placeholder="Search or enter new meal..."
-                          value={quickAddName}
-                          onChange={(e) => {
-                            setQuickAddName(e.target.value);
-                            setShowSuggestions(true);
-                          }}
-                          onFocus={() => setShowSuggestions(true)}
-                          autoFocus
-                        />
-                        {showSuggestions &&
-                          quickAddName &&
-                          filteredSuggestions.length > 0 && (
-                            <div className="absolute z-10 mt-1 w-full rounded-md border bg-popover shadow-md max-h-[200px] overflow-auto">
-                              {filteredSuggestions.map((meal) => (
-                                <div
-                                  key={meal.id}
-                                  className="cursor-pointer px-4 py-2 hover:bg-accent hover:text-accent-foreground text-sm"
-                                  onClick={() => selectSuggestion(meal)}
-                                >
-                                  {meal.name}
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                      </div>
-                      <Button
-                        type="submit"
-                        className="w-full"
-                        disabled={isSubmitting}
-                      >
-                        {isSubmitting ? (
-                          <>
-                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                            Adding...
-                          </>
-                        ) : filteredSuggestions.some(
-                            (m) =>
-                              m.name.toLowerCase() ===
-                              quickAddName.trim().toLowerCase(),
-                          ) ? (
-                          "Add Existing Meal"
-                        ) : (
-                          "Create & Add Meal"
-                        )}
-                      </Button>
-                    </form>
-                  </DialogContent>
-                </Dialog>
-              </div>
-
-              {loading ? (
-                <div className="h-20 rounded-xl border border-dashed bg-muted/20 animate-pulse" />
-              ) : meals.length === 0 ? (
-                <div className="rounded-[1.2rem] border border-dashed border-forest/20 bg-paper/60 p-4 text-center text-sm italic text-muted-foreground dark:bg-card/40">
-                  Nothing plated yet
-                </div>
-              ) : (
-                <div className="grid gap-3">
-                  {meals.map((meal) => (
-                    <Card
-                      key={meal.id}
-                      className={cn(
-                        "recipe-card transition-all group",
-                        meal.completed && "opacity-60",
-                      )}
-                    >
-                      <CardContent className="p-4 flex items-center gap-3">
-                        <button
-                          onClick={() => toggleMealCompletion(type, meal)}
-                          className="text-muted-foreground hover:text-primary transition-colors"
+                      <DialogTrigger asChild>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          aria-label={`Add to ${type}`}
+                          disabled={!canEdit}
                         >
-                          {meal.completed ? (
-                            <CheckCircle2 className="h-5 w-5 text-primary" />
-                          ) : (
-                            <Circle className="h-5 w-5" />
-                          )}
-                        </button>
-                        <div className="flex-1">
-                          <p
-                            className={cn(
-                              "font-medium",
-                              meal.completed && "line-through",
-                            )}
+                          <Plus className="mr-1 size-4" /> Add
+                        </Button>
+                      </DialogTrigger>
+                      <DialogContent>
+                        <DialogHeader>
+                          <DialogTitle>Add to {type}</DialogTitle>
+                          <DialogDescription>
+                            Choose a saved recipe or create a new one by
+                            entering its name.
+                          </DialogDescription>
+                        </DialogHeader>
+                        <form className="space-y-3" onSubmit={add}>
+                          <label
+                            htmlFor="meal-name"
+                            className="text-sm font-semibold"
                           >
-                            {meal.name}
-                          </p>
-                          {meal.notes && (
-                            <p className="text-xs text-muted-foreground line-clamp-1">
-                              {meal.notes}
+                            Meal name
+                          </label>
+                          <Input
+                            id="meal-name"
+                            placeholder="e.g. Lemon chickpea salad"
+                            value={name}
+                            maxLength={MAX_MEAL_NAME}
+                            onChange={(event) => setName(event.target.value)}
+                            disabled={busy === "add"}
+                            required
+                          />
+                          {recipesLoading && (
+                            <p role="status" className="text-sm">
+                              Loading saved recipes…
                             </p>
                           )}
-                        </div>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-8 w-8 text-destructive opacity-100 md:opacity-0 md:group-hover:opacity-100"
-                          onClick={() => removeMealFromDay(type, meal)}
+                          {recipeError && (
+                            <div>
+                              <p role="alert">
+                                Saved recipes couldn&apos;t load.
+                              </p>
+                              <Button
+                                variant="outline"
+                                type="button"
+                                className="mt-2"
+                                onClick={retryRecipes}
+                              >
+                                Retry
+                              </Button>
+                            </div>
+                          )}
+                          {suggestions.length > 0 && (
+                            <ul
+                              aria-label="Saved recipe suggestions"
+                              className="max-h-40 divide-y overflow-auto rounded-xl border"
+                            >
+                              {suggestions.map((meal) => (
+                                <li key={meal.id}>
+                                  <button
+                                    type="button"
+                                    disabled={busy === "add"}
+                                    onClick={() => setName(meal.name)}
+                                    className="min-h-10 w-full px-3 py-2 text-left text-sm hover:bg-muted focus-visible:outline focus-visible:-outline-offset-2"
+                                  >
+                                    {meal.name}
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                          {formError && (
+                            <p
+                              role="alert"
+                              className="text-sm text-destructive"
+                            >
+                              {formError}
+                            </p>
+                          )}
+                          <Button
+                            type="submit"
+                            className="w-full"
+                            disabled={
+                              !canEdit ||
+                              recipesLoading ||
+                              recipeError ||
+                              !name.trim()
+                            }
+                          >
+                            {busy === "add"
+                              ? "Adding…"
+                              : recipe
+                                ? "Add saved recipe"
+                                : "Save recipe and add"}
+                          </Button>
+                        </form>
+                      </DialogContent>
+                    </Dialog>
+                  </div>
+                  {meals.length === 0 ? (
+                    <p className="mt-3 border-t pt-3 text-sm text-muted-foreground">
+                      No meals planned.
+                    </p>
+                  ) : (
+                    <ul className="mt-3 divide-y border-t">
+                      {meals.map((meal) => (
+                        <li
+                          className="flex min-h-12 items-center gap-1"
+                          key={meal.id}
                         >
-                          &times;
-                        </Button>
-                      </CardContent>
-                    </Card>
-                  ))}
-                </div>
-              )}
-            </section>
-          );
-        })}
-      </div>
-
-      <FloatingActionButton
-        icon={<Plus className="h-6 w-6" />}
-        onClick={() => {
-          const hour = new Date().getHours();
-          let type: MealType = "snack";
-          if (hour < 11) type = "breakfast";
-          else if (hour < 15) type = "lunch";
-          else if (hour < 21) type = "dinner";
-
-          setActiveMealType(type);
-          setAddDialogOpen(true);
-        }}
-        label="Quick Add Meal"
-      />
+                          <label className="flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-2">
+                            <input
+                              type="checkbox"
+                              className="size-5 shrink-0 accent-primary"
+                              checked={meal.completed}
+                              disabled={!canEdit}
+                              onChange={() => {
+                                void update(type, meal, false);
+                              }}
+                            />
+                            <span className="min-w-0 text-sm [overflow-wrap:anywhere]">
+                              <span
+                                className={
+                                  meal.completed
+                                    ? "text-muted-foreground line-through"
+                                    : "font-semibold"
+                                }
+                              >
+                                {meal.name}
+                              </span>
+                              {meal.notes && (
+                                <span className="block text-xs text-muted-foreground">
+                                  {meal.notes}
+                                </span>
+                              )}
+                            </span>
+                          </label>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Remove ${meal.name} from ${type}`}
+                            disabled={!canEdit}
+                            onClick={() => {
+                              void update(type, meal, true);
+                            }}
+                          >
+                            <Trash2 className="size-4" />
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              );
+            })}
+          </div>
+        </>
+      )}
     </div>
   );
 }
 
+function TodayContent() {
+  const value = useSearchParams().get("date");
+  const parsed = value ? parseISO(value) : null;
+  const date =
+    parsed && isValid(parsed) && dateKey(parsed) === value
+      ? parsed
+      : new Date();
+  return <Day key={dateKey(date)} date={date} />;
+}
+
 export default function TodayPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex items-center justify-center p-12">
-          <Loader2 className="w-8 h-8 animate-spin text-soft-sage" />
-        </div>
-      }
-    >
+    <Suspense fallback={<p role="status">Loading the menu…</p>}>
       <TodayContent />
     </Suspense>
   );

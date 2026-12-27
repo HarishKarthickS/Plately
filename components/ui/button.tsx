@@ -1,10 +1,11 @@
 import * as React from "react";
+import { Slot, Slottable } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils/cn";
 import { Loader2 } from "lucide-react";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center whitespace-nowrap rounded-lg text-sm font-medium ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50",
+  "inline-flex items-center justify-center whitespace-nowrap rounded-lg text-sm font-medium ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50",
   {
     variants: {
       variant: {
@@ -41,17 +42,44 @@ export interface ButtonProps
 }
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, isLoading, children, ...props }, ref) => {
+  (
+    {
+      asChild,
+      className,
+      variant,
+      size,
+      disabled,
+      isLoading,
+      children,
+      ...props
+    },
+    ref,
+  ) => {
+    const Component = asChild ? Slot : "button";
+    const inactive = disabled || isLoading;
+    const disableClick: React.MouseEventHandler = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    };
+
     return (
-      <button
+      <Component
+        {...props}
         className={cn(buttonVariants({ variant, size, className }))}
         ref={ref}
-        disabled={props.disabled || isLoading}
-        {...props}
+        disabled={asChild ? undefined : inactive}
+        aria-busy={isLoading || props["aria-busy"]}
+        aria-disabled={(asChild && inactive) || props["aria-disabled"]}
+        tabIndex={asChild && inactive ? -1 : props.tabIndex}
+        onClickCapture={
+          asChild && inactive ? disableClick : props.onClickCapture
+        }
       >
-        {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-        {children}
-      </button>
+        {isLoading && (
+          <Loader2 aria-hidden="true" className="mr-2 h-4 w-4 animate-spin" />
+        )}
+        {asChild ? <Slottable>{children}</Slottable> : children}
+      </Component>
     );
   },
 );

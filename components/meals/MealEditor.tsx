@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Meal } from "@/types";
+import { searchFood } from "@/features/nutrition/searchFood";
+import { useOnline } from "@/lib/hooks/useOnline";
 
 interface MealEditorProps {
   open: boolean;
@@ -22,61 +24,99 @@ interface MealEditorProps {
   onSave: (data: Partial<Meal>) => Promise<void>;
 }
 
-export function MealEditor({
+export function MealEditor(props: MealEditorProps) {
+  return props.open ? (
+    <MealEditorForm key={props.initialData?.id ?? "new"} {...props} />
+  ) : null;
+}
+
+function MealEditorForm({
   open,
   onOpenChange,
   initialData,
   onSave,
 }: MealEditorProps) {
   const [loading, setLoading] = useState(false);
-  const [formData, setFormData] = useState<Partial<Meal>>({
-    name: "",
-    notes: "",
-    ingredients: [],
-    tags: [],
-    prepTime: 0,
-  });
-
-  useEffect(() => {
-    if (open) {
-      if (initialData) {
-        setFormData(initialData);
-      } else {
-        setFormData({
-          name: "",
-          notes: "",
-          ingredients: [],
-          tags: [],
-          prepTime: undefined,
-        });
-      }
-    }
-  }, [open, initialData]);
+  const [error, setError] = useState("");
+  const [lookingUp, setLookingUp] = useState(false);
+  const [lookupMessage, setLookupMessage] = useState("");
+  const online = useOnline();
+  const [formData, setFormData] = useState<Partial<Meal>>(
+    () =>
+      initialData ?? {
+        name: "",
+        notes: "",
+        ingredients: [],
+        tags: [],
+        prepTime: undefined,
+      },
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.name) return;
+    const name = formData.name?.trim();
+    if (!name || loading || lookingUp || !online) return;
+    setError("");
 
     setLoading(true);
     try {
-      await onSave(formData);
+      const ingredients =
+        formData.ingredients?.map((line) => line.trim()).filter(Boolean) ?? [];
+      await onSave({ ...formData, name, ingredients });
       onOpenChange(false);
-    } catch (error) {
-      console.error(error);
+    } catch {
+      setError("This recipe couldn’t be saved. Try again.");
     } finally {
       setLoading(false);
     }
   };
 
+  async function lookup() {
+    const name = formData.name?.trim();
+    if (!name || lookingUp || loading || !online) return;
+    setLookingUp(true);
+    setLookupMessage("");
+    try {
+      const result = await searchFood(name);
+      if (!result) {
+        setLookupMessage(
+          "No nutrition estimate found. Enter the recipe details to continue.",
+        );
+        return;
+      }
+      setFormData((current) => ({
+        ...current,
+        nutrition: result.nutrition,
+        prepTime: current.prepTime ?? result.prepTime,
+        ingredients: current.ingredients?.some((line) => line.trim())
+          ? current.ingredients
+          : result.ingredients,
+        tags: current.tags?.length ? current.tags : result.tags,
+      }));
+      setLookupMessage("Estimate added. Review the recipe before saving.");
+    } catch {
+      setLookupMessage(
+        "Nutrition lookup is unavailable. You can still save the recipe.",
+      );
+    } finally {
+      setLookingUp(false);
+    }
+  }
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!loading && !lookingUp) onOpenChange(next);
+      }}
+    >
       <DialogContent className="sm:max-w-[425px]">
         <DialogHeader>
           <DialogTitle>{initialData ? "Edit Meal" : "New Meal"}</DialogTitle>
           <DialogDescription>
             {initialData
               ? "Make changes to your meal details here."
-              : "Add a new meal to your personal library."}
+              : "Save a recipe to share with your kitchen."}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="grid gap-4 py-4">
@@ -86,6 +126,8 @@ export function MealEditor({
             </label>
             <Input
               id="name"
+              maxLength={100}
+              disabled={loading || lookingUp}
               value={formData.name || ""}
               onChange={(e) =>
                 setFormData({ ...formData, name: e.target.value })
@@ -106,6 +148,8 @@ export function MealEditor({
             <div className="col-span-3 space-y-1">
               <textarea
                 id="ingredients"
+                disabled={loading || lookingUp}
+                maxLength={4000}
                 value={formData?.ingredients?.join("\n") || ""}
                 onChange={(e) =>
                   setFormData({
@@ -127,6 +171,8 @@ export function MealEditor({
             </label>
             <Input
               id="notes"
+              disabled={loading || lookingUp}
+              maxLength={1000}
               value={formData.notes || ""}
               onChange={(e) =>
                 setFormData({ ...formData, notes: e.target.value })
@@ -144,6 +190,9 @@ export function MealEditor({
             </label>
             <Input
               id="prepTime"
+              min={0}
+              max={1440}
+              disabled={loading || lookingUp}
               type="number"
               value={formData.prepTime || ""}
               onChange={(e) =>
@@ -158,9 +207,43 @@ export function MealEditor({
               placeholder="e.g. 30"
             />
           </div>
-          {/* Tags input could be enhanced later */}
+          <div className="rounded-xl border p-3">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                void lookup();
+              }}
+              disabled={
+                loading || lookingUp || !online || !formData.name?.trim()
+              }
+            >
+              {lookingUp ? "Looking up…" : "Look up nutrition"}
+            </Button>
+            {formData.nutrition && (
+              <p className="mt-2 text-sm text-muted-foreground">
+                Estimated {Math.round(formData.nutrition.calories)} kcal
+              </p>
+            )}
+            {lookupMessage && (
+              <p role="status" className="mt-2 text-xs text-muted-foreground">
+                {lookupMessage}
+              </p>
+            )}
+          </div>
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
           <DialogFooter>
-            <Button type="submit" disabled={loading}>
+            <Button
+              type="submit"
+              disabled={
+                loading || lookingUp || !online || !formData.name?.trim()
+              }
+            >
               {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Save changes
             </Button>
